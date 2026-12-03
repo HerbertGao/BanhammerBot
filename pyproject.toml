@@ -29,6 +29,7 @@ dev = [
     "isort>=5.13.0",
     "pre-commit>=3.6.0",
     "tox>=4.0.0",
+    "ty==1.0.0",
 ]
 
 [tool.black]
@@ -71,6 +72,10 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = "telegram.*"
 ignore_missing_imports = true
+
+[tool.ty.environment]
+# Match pytest's pythonpath so imports like `from config import …` resolve.
+extra-paths = ["src"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
