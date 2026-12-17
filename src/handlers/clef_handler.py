@@ -1,7 +1,8 @@
 """Cloudflare clef-flash 入群资料与首条消息广告检测。
 
-首条消息包括文本/说明。没有文字、只有贴纸且带 set_name 时，用贴纸包标题
-（可附带 set_name）当作正文，不识别贴纸画面。
+首条消息包括文本/说明，以及能读到的 inline 按钮文案与转发来源名称。
+没有文字、只有贴纸且带 set_name 时，用贴纸包标题（可附带 set_name）当作正文，
+不识别贴纸画面。
 """
 
 from __future__ import annotations
@@ -9,8 +10,8 @@ from __future__ import annotations
 from html import escape
 from typing import Optional
 
-from telegram import Chat, ChatMemberUpdated, Message, Update, User
-from telegram.constants import ChatMemberStatus, ParseMode
+from telegram import Chat, ChatMemberUpdated, InlineKeyboardMarkup, Message, Update, User
+from telegram.constants import ChatMemberStatus, MessageOriginType, ParseMode
 from telegram.ext import ContextTypes
 
 from config import Config
@@ -60,6 +61,76 @@ def plain_message_text(message: Message) -> str:
     if not isinstance(raw, str):
         return ""
     return raw.strip()
+
+
+def inline_button_texts(message: Message) -> list[str]:
+    """inline 键盘上各按钮的可见文字；没有或非 inline 键盘时返回空列表。"""
+    markup = getattr(message, "reply_markup", None)
+    if not isinstance(markup, InlineKeyboardMarkup):
+        return []
+    labels: list[str] = []
+    for row in markup.inline_keyboard:
+        for button in row:
+            text = getattr(button, "text", None)
+            if not isinstance(text, str):
+                continue
+            cleaned = text.strip()
+            if cleaned:
+                labels.append(cleaned)
+    return labels
+
+
+def forward_origin_display_name(message: Message) -> str:
+    """转发来源在客户端展示的昵称或聊天标题；非转发或读不到时返回空串。"""
+    origin = getattr(message, "forward_origin", None)
+    if origin is None:
+        return ""
+
+    origin_type = getattr(origin, "type", None)
+
+    if origin_type == MessageOriginType.HIDDEN_USER:
+        name = getattr(origin, "sender_user_name", None)
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+
+    if origin_type == MessageOriginType.USER:
+        sender = getattr(origin, "sender_user", None)
+        if isinstance(sender, User):
+            return display_name(sender)
+
+    if origin_type == MessageOriginType.CHANNEL:
+        chat = getattr(origin, "chat", None)
+        if isinstance(chat, Chat):
+            title = getattr(chat, "title", None)
+            if isinstance(title, str) and title.strip():
+                return title.strip()
+
+    if origin_type == MessageOriginType.CHAT:
+        sender_chat = getattr(origin, "sender_chat", None)
+        if isinstance(sender_chat, Chat):
+            title = getattr(sender_chat, "title", None)
+            if isinstance(title, str) and title.strip():
+                return title.strip()
+
+    return ""
+
+
+def message_text_for_scoring(message: Message, base_text: str) -> str:
+    """拼出送入 clef 首条评分的消息正文（正文 + 可选转发来源 + 按钮）。"""
+    parts: list[str] = []
+    body = (base_text or "").strip()
+    if body:
+        parts.append(body)
+
+    forward_label = forward_origin_display_name(message)
+    if forward_label:
+        parts.append(f"转发来源：{forward_label}")
+
+    buttons = inline_button_texts(message)
+    if buttons:
+        parts.append("按钮：" + "、".join(buttons))
+
+    return "\n".join(parts)
 
 
 def sticker_set_name(message: Message) -> str:
@@ -310,12 +381,12 @@ class ClefHandler:
         if self.db.has_clef_message_scored(chat.id, user.id):
             return None
         if text:
-            return user, chat, text
+            return user, chat, message_text_for_scoring(message, text)
 
         text = await self._sticker_message_text(message, context)
         if not text:
             return None
-        return user, chat, text
+        return user, chat, message_text_for_scoring(message, text)
 
     async def _sticker_message_text(
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
