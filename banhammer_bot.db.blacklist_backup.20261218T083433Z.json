@@ -1,0 +1,20 @@
+{
+  "version": "blacklist_purge_v1",
+  "created_at": "2026-12-18T08:34:33.869299+00:00",
+  "database_path": "/agent/repos/BanhammerBot/banhammer_bot.db",
+  "tables": {
+    "group_blacklists": [],
+    "global_blacklists": [],
+    "group_settings": [
+      {
+        "chat_id": -1001234567890,
+        "contribute_to_global": 0,
+        "use_global_blacklist": 1,
+        "log_channel_id": -1001234567890,
+        "created_at": "2026-12-18 08:33:48",
+        "updated_at": "2026-12-18 08:33:48"
+      }
+    ],
+    "text_report_counts": []
+  }
+}

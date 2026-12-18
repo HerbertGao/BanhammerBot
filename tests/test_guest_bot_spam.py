@@ -1,5 +1,6 @@
 """Guest bot 召唤广告拦截测试。"""
 
+from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -10,10 +11,12 @@ from bot import BanhammerBot
 from handlers.guest_bot_handler import GuestBotHandler
 from utils.guest_bot_message import (
     guest_bot_caller_user,
+    guest_bot_reply_filter,
     guest_query_id,
     is_guest_bot_reply,
     summon_message_id,
 )
+from utils.telegram_identity import GROUP_ANONYMOUS_BOT_ID
 
 
 def _guest_reply_message(
@@ -50,6 +53,24 @@ def _guest_reply_message(
 
 
 class TestGuestBotMessageHelpers:
+    def test_reads_guest_fields_from_mapping_proxy_api_kwargs(self):
+        caller = User(id=43, first_name="U", is_bot=False)
+        message = MagicMock(spec=Message)
+        message.from_user = User(id=1, first_name="B", is_bot=True)
+        message.via_bot = None
+        message.guest_query_id = None
+        message.guest_bot_caller_user = None
+        message.api_kwargs = MappingProxyType(
+            {
+                "guest_query_id": "q-proxy",
+                "guest_bot_caller_user": caller.to_dict(),
+            }
+        )
+
+        assert guest_query_id(message) == "q-proxy"
+        assert guest_bot_caller_user(message).id == 43
+        assert is_guest_bot_reply(message) is True
+
     def test_reads_guest_fields_from_api_kwargs(self):
         caller = User(id=42, first_name="U", is_bot=False)
         message = MagicMock(spec=Message)
@@ -76,6 +97,11 @@ class TestGuestBotMessageHelpers:
             "external_reply": {"chat": {"id": -100, "type": "supergroup"}, "message_id": 77}
         }
         assert summon_message_id(message) == 77
+
+    def test_guest_filter_matches_slash_prefixed_guest_reply(self):
+        message = _guest_reply_message()
+        message.text = "/start http://spam.example"
+        assert guest_bot_reply_filter.filter(message) is True
 
 
 class TestGuestBotHandler:
@@ -154,34 +180,61 @@ class TestBotIntegrationGuestBot:
         update.message = MagicMock(spec=Message)
         update.message.from_user = User(id=123, first_name="OtherBot", is_bot=True)
         update.message.via_bot = None
-        update.message.guest_query_id = None
-        update.message.guest_bot_caller_user = None
-        update.message.api_kwargs = {}
+        update.message.text = "bot noise"
+        update.message.sticker = None
+        update.message.animation = None
         update.message.chat = Chat(id=-100, type="supergroup")
 
         with patch.object(
-            bot_instance.guest_bot_handler, "handle", new_callable=AsyncMock, return_value=False
-        ) as guest_mock:
+            bot_instance.clef_handler, "check_first_message", new_callable=AsyncMock
+        ) as clef_mock:
             with patch.object(
-                bot_instance.clef_handler, "check_first_message", new_callable=AsyncMock
-            ) as clef_mock:
+                bot_instance.admin_handler, "handle_admin_call", new_callable=AsyncMock
+            ) as admin_mock:
                 await bot_instance._handle_message(update, MagicMock())
 
-        guest_mock.assert_awaited_once()
         clef_mock.assert_not_awaited()
+        admin_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_guest_bot_handled_before_blacklist(self, bot_instance):
+    async def test_service_bot_from_reaches_admin_call(self, bot_instance):
+        update = MagicMock(spec=Update)
+        update.message = MagicMock(spec=Message)
+        update.message.from_user = User(
+            id=GROUP_ANONYMOUS_BOT_ID,
+            first_name="GroupAnonymousBot",
+            is_bot=True,
+        )
+        update.message.text = "need @admin here"
+        update.message.sticker = None
+        update.message.animation = None
+        update.message.chat = MagicMock()
+        update.message.chat.id = -100
+        update.message.chat.get_member = AsyncMock()
+
+        with patch.object(bot_instance, "_is_admin_or_creator", return_value=False):
+            with patch.object(
+                bot_instance.clef_handler,
+                "check_first_message",
+                new_callable=AsyncMock,
+                return_value=False,
+            ):
+                with patch.object(
+                    bot_instance.admin_handler, "handle_admin_call", new_callable=AsyncMock
+                ) as admin_mock:
+                    await bot_instance._handle_message(update, MagicMock())
+
+        admin_mock.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_guest_bot_reply_handler(self, bot_instance):
         update = MagicMock(spec=Update)
         update.message = _guest_reply_message()
+        update.message.text = "/buy spam"
 
         with patch.object(
-            bot_instance.guest_bot_handler, "handle", new_callable=AsyncMock, return_value=True
+            bot_instance.guest_bot_handler, "handle", new_callable=AsyncMock
         ) as guest_mock:
-            with patch.object(
-                bot_instance.clef_handler, "check_first_message", new_callable=AsyncMock
-            ) as clef_mock:
-                await bot_instance._handle_message(update, MagicMock())
+            await bot_instance._handle_guest_bot_reply(update, MagicMock())
 
         guest_mock.assert_awaited_once()
-        clef_mock.assert_not_awaited()

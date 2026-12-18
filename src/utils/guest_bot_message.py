@@ -6,16 +6,19 @@ python-telegram-bot 22.5 可能不把 guest_* 声明为属性，字段会留在 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Optional
 
 from telegram import Chat, Message, User
+from telegram.ext import filters
 
 from utils.telegram_identity import is_service_user_id
 
 
-def _raw_api_kwargs(message: Message) -> dict[str, Any]:
+def _raw_api_kwargs(message: Message) -> Mapping[str, Any]:
+    """PTB 22.5 用 MappingProxyType 存未声明字段，不能只用 ``isinstance(..., dict)``。"""
     raw = getattr(message, "api_kwargs", None)
-    if isinstance(raw, dict):
+    if isinstance(raw, Mapping):
         return raw
     return {}
 
@@ -115,6 +118,16 @@ def summon_message_id(message: Message) -> Optional[int]:
             return ext_mid
 
     return None
+
+
+class GuestBotReplyFilter(filters.MessageFilter):
+    """群组内 guest bot 回复（含以 / 开头的文本），用于最高优先级 handler。"""
+
+    def filter(self, message: Message) -> bool:
+        return is_guest_bot_reply(message)
+
+
+guest_bot_reply_filter = GuestBotReplyFilter()
 
 
 def caller_is_bannable(caller: User) -> bool:

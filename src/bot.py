@@ -17,8 +17,9 @@ from database.models import DatabaseManager
 from handlers.admin_handler import AdminHandler
 from handlers.clef_handler import ClefHandler
 from handlers.guest_bot_handler import GuestBotHandler
+from utils.guest_bot_message import guest_bot_reply_filter
 from utils.logger import logger
-from utils.telegram_identity import ordinary_user
+from utils.telegram_identity import is_service_user_id, ordinary_user
 
 # 只接收新消息。不订阅 edited_message / channel_post，
 # 变体复评不会作用到编辑历史或频道帖。
@@ -109,6 +110,14 @@ class BanhammerBot:
             logger.info("Banhammer Bot 已停止")
 
     def _register_handlers(self, application: Application):
+        application.add_handler(
+            MessageHandler(
+                filters.ChatType.GROUPS & guest_bot_reply_filter,
+                self._handle_guest_bot_reply,
+            ),
+            group=-1,
+        )
+
         application.add_handler(CommandHandler("start", self._handle_start))
         application.add_handler(CommandHandler("help", self._handle_help))
         application.add_handler(CommandHandler("admin", self.admin_handler.handle_admin_command))
@@ -212,6 +221,15 @@ class BanhammerBot:
             chat_id=message.chat.id, text=help_text, parse_mode=ParseMode.HTML
         )
 
+    async def _handle_guest_bot_reply(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """优先于命令与其它消息 handler，拦截含 `/` 的 guest 回复。"""
+        message = update.message
+        if message is None:
+            return
+        await self.guest_bot_handler.handle(message, context)
+
     async def _handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         message = update.message
         if not message:
@@ -219,12 +237,11 @@ class BanhammerBot:
 
         bot_sender = message.from_user
         if bot_sender is not None and bot_sender.is_bot:
-            if await self.guest_bot_handler.handle(message, context):
+            if not is_service_user_id(bot_sender.id):
+                logger.debug(
+                    f"跳过非 guest 的 bot 消息: bot_id={bot_sender.id} chat_id={message.chat.id}"
+                )
                 return
-            logger.debug(
-                f"跳过非 guest 的 bot 消息: bot_id={bot_sender.id} chat_id={message.chat.id}"
-            )
-            return
 
         if getattr(Config, "LOG_LEVEL", "").upper() == "DEBUG":
             msg_info = {
