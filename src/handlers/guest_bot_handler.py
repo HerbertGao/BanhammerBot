@@ -27,6 +27,9 @@ from utils.guest_bot_message import (
 )
 from utils.logger import logger
 
+# Telegram 单条消息上限 4096；guest 与首条 clef 一致，不按变体复评的 400 字截断正文。
+_GUEST_REPLY_CURRENT_CHAR_LIMIT = 4096
+
 
 async def guest_reply_body(message: Message, bot) -> str:
     """guest 回复可评分正文：文字/说明、按钮与链接、无字贴纸包标题等。"""
@@ -41,7 +44,13 @@ async def guest_reply_body(message: Message, bot) -> str:
 
 def guest_reply_state_from_body(body: str) -> str:
     """送入 clef 的 state：只评当前 guest 消息，不把空资料当成账号广告判据。"""
-    return build_context_review_state("", "", body, [])
+    return build_context_review_state(
+        "",
+        "",
+        body,
+        [],
+        current_limit=_GUEST_REPLY_CURRENT_CHAR_LIMIT,
+    )
 
 
 async def guest_reply_state(message: Message, bot) -> str:

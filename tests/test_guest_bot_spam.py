@@ -10,7 +10,12 @@ from telegram.constants import ChatMemberStatus
 from telegram.ext import Application, ApplicationHandlerStop, ExtBot
 
 from bot import BanhammerBot
-from handlers.guest_bot_handler import GuestBotHandler, guest_reply_body, guest_reply_state
+from handlers.guest_bot_handler import (
+    GuestBotHandler,
+    guest_reply_body,
+    guest_reply_state,
+    guest_reply_state_from_body,
+)
 from services.clef_client import ClefScore
 from services.clef_prompt import build_context_questions
 from utils.guest_bot_message import (
@@ -121,6 +126,13 @@ class TestGuestBotHandler:
     @pytest.fixture
     def handler(self, clef_client):
         return GuestBotHandler(client=clef_client)
+
+    def test_guest_reply_state_keeps_full_body_beyond_variant_limit(self):
+        marker = "END_OF_SPAM_TAIL"
+        body = ("x" * 450) + marker
+        state = guest_reply_state_from_body(body)
+        assert marker in state
+        assert ("x" * 450) + marker in state
 
     @pytest.mark.asyncio
     async def test_guest_reply_state_uses_message_body_not_caller(self):
