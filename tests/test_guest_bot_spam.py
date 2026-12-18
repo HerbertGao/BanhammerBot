@@ -293,4 +293,3 @@ class TestBotIntegrationGuestBot:
 
         bot.guest_bot_handler.handle.assert_awaited_once()
         start_mock.assert_not_awaited()
-
