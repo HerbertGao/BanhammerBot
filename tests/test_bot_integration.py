@@ -18,12 +18,9 @@ class TestBotIntegration:
         """创建Bot实例"""
         with patch("bot.Config") as mock_config:
             mock_config.BOT_TOKEN = "test_token_123456"
-            mock_config.BLACKLIST_CONFIG = {
-                "auto_ban_on_blacklist": True,
-                "ban_duration": 0,
-                "log_actions": False,
-            }
-            mock_config.ADMIN_USER_IDS = [999]
+            mock_config.BAN_CONFIG = {"ban_duration": 0}
+            mock_config.LOG_LEVEL = "INFO"
+            mock_config.CLEF_AUTO_KICK_THRESHOLD = 0.8
 
             bot = BanhammerBot()
             # 使用测试数据库
@@ -98,7 +95,7 @@ class TestBotIntegration:
         context.bot.get_chat_administrators = AsyncMock(return_value=[admin1])
         context.bot.send_message = AsyncMock()
 
-        await bot_instance._handle_admin(update, context)
+        await bot_instance.admin_handler.handle_admin_command(update, context)
 
         context.bot.send_message.assert_called_once()
 
@@ -114,7 +111,7 @@ class TestBotIntegration:
         context.bot.get_chat_administrators = AsyncMock(side_effect=Exception("API Error"))
         context.bot.send_message = AsyncMock()
 
-        await bot_instance._handle_admin(update, context)
+        await bot_instance.admin_handler.handle_admin_command(update, context)
 
         context.bot.send_message.assert_called_once()
 
@@ -160,22 +157,6 @@ class TestBotIntegration:
             # 正常消息不应触发黑名单
 
     @pytest.mark.asyncio
-    async def test_handle_private_help(self, bot_instance):
-        """测试/private_help命令"""
-        update = MagicMock(spec=Update)
-        update.message = MagicMock(spec=Message)
-        update.message.chat = MagicMock()
-        update.message.chat.id = 123
-
-        context = MagicMock()
-        context.bot.send_message = AsyncMock()
-
-        await bot_instance._handle_private_help(update, context)
-
-        context.bot.send_message.assert_called_once()
-        call_args = context.bot.send_message.call_args
-        assert "私聊转发" in call_args.kwargs["text"]
-
     @pytest.mark.asyncio
     async def test_is_admin_or_creator_admin(self, bot_instance):
         """测试检查管理员"""
@@ -248,11 +229,9 @@ class TestBotIntegration:
         """测试Bot初始化"""
         with patch("bot.Config") as mock_config:
             mock_config.BOT_TOKEN = "test_token"
-            mock_config.BLACKLIST_CONFIG = {
-                "auto_ban_on_blacklist": True,
-                "ban_duration": 0,
-                "log_actions": False,
-            }
+            mock_config.BAN_CONFIG = {"ban_duration": 0}
+            mock_config.LOG_LEVEL = "INFO"
+            mock_config.CLEF_AUTO_KICK_THRESHOLD = 0.8
 
             bot = BanhammerBot()
             assert bot.token == "test_token"
@@ -280,7 +259,7 @@ class TestBotIntegration:
             assert mock_application.add_error_handler.called
 
     def test_uncaptioned_photo_reaches_message_handler(self, bot_instance):
-        """无说明图片必须进消息处理，否则 user 黑名单查不到。"""
+        """无说明图片必须进消息处理，供 clef 首条路径使用。"""
         mock_application = MagicMock()
         bot_instance._register_handlers(mock_application)
         message = Message(
@@ -335,47 +314,9 @@ class TestBotIntegration:
         # (通过finally块保证执行)
 
     @pytest.mark.asyncio
-    async def test_cleanup_rate_limiter_task(self, bot_instance):
-        """测试速率限制器清理任务被正确调用"""
-        from utils.rate_limiter import rate_limiter
-
-        # 添加一些测试记录
-        await rate_limiter.is_rate_limited(123, "test_action", 5, 60)
-        assert len(rate_limiter._records) > 0
-
-        # 创建mock context
+    async def test_cleanup_database_variant_task(self, bot_instance):
         context = MagicMock()
-
-        # 调用清理方法
-        await bot_instance._cleanup_rate_limiter(context)
-
-        # 验证记录仍然存在（因为未过期）
-        assert len(rate_limiter._records) > 0
-
-    @pytest.mark.asyncio
-    async def test_cleanup_rate_limiter_removes_expired(self, bot_instance):
-        """测试清理过期的速率限制记录"""
-        import time
-
-        from utils.rate_limiter import rate_limiter
-
-        # 重置速率限制器
-        rate_limiter._records.clear()
-
-        # 添加过期记录（时间戳设为1小时前）
-        expired_time = time.time() - 3700  # 超过1小时
-        rate_limiter._records[(456, "expired_action")] = [expired_time]
-
-        assert len(rate_limiter._records) == 1
-
-        # 创建mock context
-        context = MagicMock()
-
-        # 调用清理方法
-        await bot_instance._cleanup_rate_limiter(context)
-
-        # 验证过期记录被清除
-        assert len(rate_limiter._records) == 0
+        await bot_instance._cleanup_database(context)
 
     @pytest.mark.asyncio
     async def test_handle_message_channel_message(self, bot_instance, sample_chat_id):

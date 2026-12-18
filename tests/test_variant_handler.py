@@ -110,7 +110,7 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
+            cfg.BAN_CONFIG = {"ban_duration": 0}
             assert await handler.check_first_message(_message(AD, message_id=1), context) is False
             assert (
                 await handler.check_first_message(_message(AD + "💰", message_id=2), context)
@@ -128,12 +128,11 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
+            cfg.BAN_CONFIG = {"ban_duration": 0}
             hit = await handler.check_first_message(_message(AD), context)
         assert hit is True
         assert client.detail_calls == []
-        assert handler.db.check_blacklist(CHAT, "user", str(USER)) is True
-        assert handler.db.check_global_blacklist("user", str(USER)) is False
+        assert handler.db.has_clef_message_scored(CHAT, USER) is True
 
     async def test_low_first_score_then_slow_ads_ban_only_the_current_message(self, temp_db_path):
         client = FakeClef()
@@ -145,7 +144,7 @@ class TestVariantHandler:
         texts = ["大家好今天只是来打个招呼", AD, AD + "💰", "日.入.5.0.0.0+", "日入5a000+"]
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
+            cfg.BAN_CONFIG = {"ban_duration": 0}
             first = await handler.check_first_message(_message(texts[0], message_id=1), context)
             assert first is False
             hit = False
@@ -159,8 +158,7 @@ class TestVariantHandler:
         assert len(client.detail_calls) == 1
         assert "大家好" not in client.detail_calls[0]
         context.bot.ban_chat_member.assert_awaited()
-        assert handler.db.check_blacklist(CHAT, "user", str(USER)) is True
-        assert handler.db.check_global_blacklist("user", str(USER)) is False
+        assert handler.db.has_clef_message_scored(CHAT, USER) is True
         assert handler.db.has_clef_join_scored(CHAT, USER) is True
         with sqlite3.connect(handler.db.db_path) as connection:
             content = connection.execute(
@@ -178,7 +176,7 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
+            cfg.BAN_CONFIG = {"ban_duration": 0}
             hit = False
             for index in range(4):
                 hit = await handler.check_first_message(
@@ -188,7 +186,7 @@ class TestVariantHandler:
         assert hit is False
         assert client.detail_calls
         context.bot.ban_chat_member.assert_not_awaited()
-        assert handler.db.check_blacklist(CHAT, "user", str(USER)) is False
+        assert handler.db.has_clef_message_scored(CHAT, USER) is True
 
     async def test_allowlist_keeps_other_chats_on_the_old_path(self, temp_db_path):
         client = FakeClef()
@@ -197,7 +195,7 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
+            cfg.BAN_CONFIG = {"ban_duration": 0}
             await handler.check_first_message(_message("大家好今天只是来打个招呼"), context)
             await handler.check_first_message(_message(AD, message_id=2), context)
         assert client.profile_calls == 1
@@ -222,31 +220,6 @@ class TestVariantHandler:
         assert _samples(handler.db, user_id=TELEGRAM_SERVICE_USER_ID) == []
         context.bot.ban_chat_member.assert_not_awaited()
 
-    async def test_unban_clears_variant_state_but_keeps_scored_mark(self, temp_db_path):
-        from handlers.blacklist_handler import BlacklistHandler
-
-        client = FakeClef()
-        handler = _handler(temp_db_path, client)
-        clock = Clock()
-        handler.variant._clock = clock.time
-        context = _context()
-        with patch("handlers.clef_handler.Config") as cfg:
-            cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
-            for index in range(4):
-                await handler.check_first_message(_message(AD, message_id=index + 1), context)
-                clock.advance(450)
-        assert handler.db.check_blacklist(CHAT, "user", str(USER)) is True
-        assert handler.db.has_clef_message_scored(CHAT, USER) is True
-        blacklist = BlacklistHandler(db=handler.db)
-        command = _message(f"/unban {USER}", message_id=99)
-        with patch.object(blacklist, "_is_admin_or_creator", AsyncMock(return_value=True)):
-            await blacklist.handle_unban_command(MagicMock(message=command), context)
-        assert handler.db.check_blacklist(CHAT, "user", str(USER)) is False
-        assert handler.db.has_clef_message_scored(CHAT, USER) is True
-        assert handler.db.has_clef_join_scored(CHAT, USER) is True
-        assert _samples(handler.db) == []
-
     async def test_caption_uses_the_same_variant_path(self, temp_db_path):
         client = FakeClef()
         client.profile_score = ClefScore(0.10, 0.1)
@@ -256,7 +229,7 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
+            cfg.BAN_CONFIG = {"ban_duration": 0}
             for index in range(4):
                 message = _message(None, message_id=index + 1, caption=AD)
                 clock.advance(450 if index else 0)

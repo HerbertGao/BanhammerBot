@@ -156,7 +156,7 @@ class TestVariantSchedule:
         again = await feed(review, clock, PLAIN, 900)
         assert again.reason == "below_threshold"
         assert len(client.detail_calls) == 5
-        assert db.check_blacklist(CHAT, "user", str(USER)) is False
+        assert db.has_clef_message_scored(CHAT, USER) is False
 
     async def test_legacy_scored_user_is_not_wiped_and_can_enter(self, temp_db_path):
         db = DatabaseManager(db_path=temp_db_path)

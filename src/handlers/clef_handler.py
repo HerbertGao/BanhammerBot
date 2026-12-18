@@ -7,11 +7,10 @@
 
 from __future__ import annotations
 
-from html import escape
 from typing import Optional
 
 from telegram import Chat, ChatMemberUpdated, InlineKeyboardMarkup, Message, Update, User
-from telegram.constants import ChatMemberStatus, MessageOriginType, ParseMode
+from telegram.constants import ChatMemberStatus, MessageOriginType
 from telegram.ext import ContextTypes
 
 from config import Config
@@ -218,11 +217,6 @@ class ClefHandler:
             logger.debug(f"clef: 跳过管理员入群 user_id={user.id}")
             return
 
-        # 必须先于 join_scored：命中封禁会写下该标记，Telegram 侧解封后再入群仍要踢
-        if self.db.check_blacklist(chat.id, "user", str(user.id)):
-            await self._ban_listed_user(context, chat.id, user.id)
-            return
-
         if self.db.has_clef_join_scored(chat.id, user.id):
             logger.debug(f"clef: 入群已评过分 chat={chat.id} user={user.id}")
             return
@@ -273,9 +267,8 @@ class ClefHandler:
 
         有文本或说明时用原文。没有文字但贴纸带 set_name 时，用贴纸包标题
         （可附带 set_name）当作正文。无 set_name，或 getStickerSet 失败，则跳过。
-        命中后的删消息、本群封禁、本群 user 黑名单与现有首条相同，不把 set_name
-        写入贴纸黑名单。频道自动转发、sender_chat 和 Telegram 服务身份没有
-        可追责的个人，不评分、不封禁、不写入 user 黑名单。
+        命中后删消息并本群封禁。频道自动转发、sender_chat 和 Telegram 服务身份没有
+        可追责的个人，不评分、不封禁。
 
         变体复评默认关闭。打开后，已有 message_scored_at 的普通用户仍会因
         跨小时的近似文本再评当前消息；编辑过的消息不在订阅里，不会进这里。
@@ -476,23 +469,9 @@ class ClefHandler:
         return banned
 
     def _mark_both_scored(self, chat_id: int, user_id: int) -> None:
-        """封禁已经做出，两条路径都不再打分，否则 /unban 后会被另一条路径立刻打回。"""
+        """封禁已经做出，两条路径都不再打分。"""
         self.db.mark_clef_join_scored(chat_id, user_id)
         self.db.mark_clef_message_scored(chat_id, user_id)
-
-    async def _ban_listed_user(
-        self, context: ContextTypes.DEFAULT_TYPE, chat_id: int, user_id: int
-    ) -> None:
-        """已在本群 user 黑名单的人再次入群时直接封禁，不再调用 clef。"""
-        try:
-            until = (
-                Config.BLACKLIST_CONFIG["ban_duration"]
-                if Config.BLACKLIST_CONFIG.get("ban_duration", 0) > 0
-                else None
-            )
-            await context.bot.ban_chat_member(chat_id=chat_id, user_id=user_id, until_date=until)
-        except Exception as e:
-            logger.error(f"clef: 黑名单用户入群封禁失败 user={user_id}: {e}")
 
     async def _ban_user(
         self,
@@ -504,38 +483,15 @@ class ClefHandler:
         reason: str,
         action_type: str,
     ) -> bool:
-        """封禁用户并写入本群 user 黑名单。封禁成功返回 True。
-
-        用户 ID 只进当前群。通用黑名单没有逐条删除，写进去后其他群无法撤销误伤。
-        服务身份在这里直接拒绝，避免调用方漏掉身份判断后仍去封禁 777000。
-        """
+        """Telegram 本群封禁并写封禁/操作日志。封禁成功返回 True。"""
         if is_service_user_id(user.id):
-            logger.warning(f"clef: 拒绝封禁或拉黑服务身份 user={user.id}")
+            logger.warning(f"clef: 拒绝封禁服务身份 user={user.id}")
             return False
-
-        user_content = str(user.id)
-
-        try:
-            added = self.db.add_to_blacklist(
-                chat_id=chat.id,
-                blacklist_type="user",
-                content=user_content,
-                created_by=context.bot.id,
-            )
-            if added:
-                logger.info(
-                    f"[CLEF_BLACKLIST] 已加入群组黑名单 type=user "
-                    f"chat={chat.id} user={user.id} is_ad={score.is_ad:.4f}"
-                )
-            else:
-                logger.error(f"clef: 写入群组黑名单失败 user={user.id}")
-        except Exception as e:
-            logger.error(f"clef: 写入群组黑名单失败 user={user.id}: {e}", exc_info=True)
 
         try:
             until = (
-                Config.BLACKLIST_CONFIG["ban_duration"]
-                if Config.BLACKLIST_CONFIG.get("ban_duration", 0) > 0
+                Config.BAN_CONFIG["ban_duration"]
+                if Config.BAN_CONFIG.get("ban_duration", 0) > 0
                 else None
             )
             await context.bot.ban_chat_member(
@@ -564,42 +520,7 @@ class ClefHandler:
             f"[CLEF_BAN] action={action_type} chat={chat.id} user={user.id} "
             f"is_ad={score.is_ad:.4f} risk={score.risk_score:.4f}"
         )
-        if Config.BLACKLIST_CONFIG.get("log_actions"):
-            await self._log_to_channel(context, chat, user, action_type, content, reason)
         return True
-
-    async def _log_to_channel(
-        self,
-        context: ContextTypes.DEFAULT_TYPE,
-        chat: Chat,
-        user: User,
-        action_type: str,
-        content: str,
-        reason: str,
-    ) -> None:
-        """写到群组配置的日志频道（与黑名单处理器风格一致）。"""
-        try:
-            from datetime import datetime
-
-            log_channel_id = self.db.get_group_log_channel(chat.id)
-            if not log_channel_id:
-                return
-
-            current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            log_text = (
-                f"🔔 <b>操作记录</b>\n\n"
-                f"<b>来源群组</b>: {escape(chat.title or '')} (<code>{chat.id}</code>)\n"
-                f"<b>用户</b>: {user.mention_html()} (<code>{user.id}</code>)\n"
-                f"<b>操作</b>: {escape(action_type)}\n"
-                f"<b>内容</b>: {escape(content)}\n"
-                f"<b>原因</b>: {escape(reason)}\n"
-                f"<b>时间</b>: {current_time}"
-            )
-            await context.bot.send_message(
-                chat_id=log_channel_id, text=log_text, parse_mode=ParseMode.HTML
-            )
-        except Exception as e:
-            logger.error(f"clef: 记录到频道失败: {e}", exc_info=True)
 
     async def _fetch_bio(self, user_id: int, context: ContextTypes.DEFAULT_TYPE) -> str:
         """尝试通过 get_chat 拉取用户简介；失败则空串。"""
