@@ -135,6 +135,21 @@ class TestGuestBotHandler:
         assert ("x" * 450) + marker in state
 
     @pytest.mark.asyncio
+    async def test_guest_clef_state_keeps_button_url_after_400_chars(self):
+        """变体默认 400 字截断时，第 400 字之后的按钮 URL 仍应进入 clef state。"""
+        tail_url = "https://spam.example/after-char-400"
+        message = _guest_reply_message()
+        message.text = "a" * 420
+        message.reply_markup = InlineKeyboardMarkup([[InlineKeyboardButton("领取", url=tail_url)]])
+        body = await guest_reply_body(message, AsyncMock())
+        assert tail_url in body
+        state = guest_reply_state_from_body(body)
+        assert tail_url in state
+        assert "<<<CURRENT>>>" in state
+        current_block = state.split("<<<CURRENT>>>", 1)[1].split("<<<END>>>", 1)[0]
+        assert tail_url in current_block
+
+    @pytest.mark.asyncio
     async def test_guest_reply_state_uses_message_body_not_caller(self):
         message = _guest_reply_message()
         message.text = "买断广告文案"
