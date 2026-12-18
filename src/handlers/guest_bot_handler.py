@@ -1,4 +1,4 @@
-"""拦截群内 guest bot 广告回复：删回复、删召唤、永久封禁召唤者。"""
+"""拦截群内 guest bot 广告回复：仅删 guest 回复，永久封禁召唤者。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from utils.guest_bot_message import (
     guest_bot_caller_user,
     guest_query_id,
     is_guest_bot_reply,
-    summon_message_id,
 )
 from utils.logger import logger
 
@@ -55,18 +54,10 @@ class GuestBotHandler:
         caller_is_admin = await self._is_admin_or_creator(message.chat.id, caller.id, context)
 
         if not caller_is_admin:
-            summon_id = summon_message_id(message)
-            if summon_id is not None:
-                await self._delete_message_safe(context, message.chat.id, summon_id)
-            else:
-                logger.info(
-                    "[GUEST_BOT_SPAM] 未定位召唤消息，已删除 guest 回复并仍将封禁召唤者 "
-                    f"chat_id={message.chat.id} caller_id={caller.id}"
-                )
             await self._ban_caller_permanently(message.chat, caller, context)
         else:
             logger.info(
-                "[GUEST_BOT_SPAM] 召唤者为管理员/群主：已删除 guest 回复，保留召唤消息，不封禁 "
+                "[GUEST_BOT_SPAM] 召唤者为管理员/群主：已删除 guest 回复，不封禁 "
                 f"chat_id={message.chat.id} caller_id={caller.id}"
             )
 

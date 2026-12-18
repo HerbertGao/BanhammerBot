@@ -112,8 +112,8 @@ class TestGuestBotHandler:
         return GuestBotHandler()
 
     @pytest.mark.asyncio
-    async def test_deletes_reply_summon_and_permanent_ban(self, handler):
-        message = _guest_reply_message()
+    async def test_deletes_only_guest_reply_and_permanent_ban(self, handler):
+        message = _guest_reply_message(summon_id=55)
         context = MagicMock()
         context.bot.delete_message = AsyncMock()
         context.bot.ban_chat_member = AsyncMock()
@@ -124,14 +124,34 @@ class TestGuestBotHandler:
         handled = await handler.handle(message, context)
 
         assert handled is True
-        context.bot.delete_message.assert_any_await(chat_id=message.chat.id, message_id=99)
-        context.bot.delete_message.assert_any_await(chat_id=message.chat.id, message_id=55)
+        context.bot.delete_message.assert_awaited_once_with(chat_id=message.chat.id, message_id=99)
         context.bot.ban_chat_member.assert_awaited_once_with(chat_id=message.chat.id, user_id=501)
         ban_kwargs = context.bot.ban_chat_member.await_args.kwargs
         assert "until_date" not in ban_kwargs
 
     @pytest.mark.asyncio
-    async def test_admin_caller_keeps_summon_no_ban(self, handler):
+    async def test_multiple_guest_replies_each_deleted(self, handler):
+        context = MagicMock()
+        context.bot.delete_message = AsyncMock()
+        context.bot.ban_chat_member = AsyncMock()
+        context.bot.get_chat_member = AsyncMock(
+            return_value=MagicMock(status=ChatMemberStatus.MEMBER)
+        )
+
+        first = _guest_reply_message(guest_message_id=101)
+        first.from_user = User(id=900001, first_name="BotA", is_bot=True)
+        second = _guest_reply_message(guest_message_id=102)
+        second.from_user = User(id=900002, first_name="BotB", is_bot=True)
+
+        await handler.handle(first, context)
+        await handler.handle(second, context)
+
+        assert context.bot.delete_message.await_count == 2
+        context.bot.delete_message.assert_any_await(chat_id=first.chat.id, message_id=101)
+        context.bot.delete_message.assert_any_await(chat_id=second.chat.id, message_id=102)
+
+    @pytest.mark.asyncio
+    async def test_admin_caller_deletes_reply_no_ban(self, handler):
         message = _guest_reply_message(summon_id=55)
         context = MagicMock()
         context.bot.delete_message = AsyncMock()
@@ -148,7 +168,7 @@ class TestGuestBotHandler:
         context.bot.ban_chat_member.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_summon_not_found_still_bans_caller(self, handler):
+    async def test_without_summon_link_still_bans_caller(self, handler):
         message = _guest_reply_message(summon_id=None)
         context = MagicMock()
         context.bot.delete_message = AsyncMock()
