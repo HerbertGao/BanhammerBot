@@ -1,11 +1,16 @@
-"""拦截群内 guest bot 广告回复：仅删 guest 回复，永久封禁召唤者。"""
+"""拦截群内 guest bot 回复：clef 判定 spam 后删回复，并按规则封禁召唤者。"""
 
 from __future__ import annotations
+
+from typing import Optional
 
 from telegram import Chat, Message, User
 from telegram.constants import ChatMemberStatus
 from telegram.ext import ContextTypes
 
+from config import Config
+from handlers.clef_handler import build_message_state, message_text_for_scoring, plain_message_text
+from services.clef_client import ClefClient, clef_client
 from utils.guest_bot_message import (
     caller_is_bannable,
     guest_bot_caller_chat,
@@ -16,11 +21,21 @@ from utils.guest_bot_message import (
 from utils.logger import logger
 
 
+def guest_reply_state(message: Message) -> str:
+    """送入 clef 的 state：仅 guest 回复正文（含说明、按钮等），不含召唤者资料。"""
+    body = message_text_for_scoring(message, plain_message_text(message))
+    state = build_message_state("", "", body)
+    return str(state)
+
+
 class GuestBotHandler:
     """处理发送者为 guest bot、带 guest_* 元数据的群消息。"""
 
+    def __init__(self, client: Optional[ClefClient] = None):
+        self.clef = client if client is not None else clef_client
+
     async def handle(self, message: Message, context: ContextTypes.DEFAULT_TYPE) -> bool:
-        """若是 guest 广告回复则处置并返回 True。"""
+        """识别 guest 回复；clef 判 spam 后才删除/封禁。始终返回 True 以阻断后续 handler。"""
         if not is_guest_bot_reply(message):
             return False
 
@@ -28,8 +43,32 @@ class GuestBotHandler:
         caller_chat = guest_bot_caller_chat(message) or message.chat
         query_id = guest_query_id(message)
 
+        state = guest_reply_state(message)
+        score = await self.clef.score_profile(state)
+
+        if score is None:
+            logger.info(
+                "[GUEST_BOT_SPAM] clef 未评分（fail-open），放行 guest 回复 | "
+                f"chat_id={message.chat.id} guest_message_id={message.message_id} "
+                f"caller_id={caller.id if caller else None} guest_query_id={query_id}"
+            )
+            return True
+
+        logger.info(
+            "[GUEST_BOT_SPAM] clef 评分 guest 回复 | "
+            f"chat_id={message.chat.id} guest_message_id={message.message_id} "
+            f"is_ad={score.is_ad:.4f} threshold={Config.CLEF_AUTO_KICK_THRESHOLD:.2f}"
+        )
+
+        if not score.should_auto_kick():
+            logger.info(
+                "[GUEST_BOT_SPAM] 未达 spam 阈值，放行 | "
+                f"chat_id={message.chat.id} guest_message_id={message.message_id}"
+            )
+            return True
+
         logger.warning(
-            "[GUEST_BOT_SPAM] 检测到 guest bot 回复 | "
+            "[GUEST_BOT_SPAM] clef 判定 spam，处置 guest 回复 | "
             f"chat_id={message.chat.id} guest_message_id={message.message_id} "
             f"guest_bot_id={message.from_user.id if message.from_user else None} "
             f"caller_id={caller.id if caller else None} guest_query_id={query_id}"

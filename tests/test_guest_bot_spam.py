@@ -10,7 +10,8 @@ from telegram.constants import ChatMemberStatus
 from telegram.ext import Application, ApplicationHandlerStop, ExtBot
 
 from bot import BanhammerBot
-from handlers.guest_bot_handler import GuestBotHandler
+from handlers.guest_bot_handler import GuestBotHandler, guest_reply_state
+from services.clef_client import ClefScore
 from utils.guest_bot_message import (
     guest_bot_caller_user,
     guest_bot_reply_filter,
@@ -44,6 +45,9 @@ def _guest_reply_message(
     message.api_kwargs = {}
     message.reply_to_message = None
     message.external_reply = None
+    message.text = "优惠链接 https://spam.example"
+    message.caption = None
+    message.reply_markup = None
 
     if summon_id is not None:
         summon = MagicMock(spec=Message)
@@ -108,11 +112,24 @@ class TestGuestBotMessageHelpers:
 
 class TestGuestBotHandler:
     @pytest.fixture
-    def handler(self):
-        return GuestBotHandler()
+    def clef_client(self):
+        client = MagicMock()
+        client.score_profile = AsyncMock(return_value=ClefScore(is_ad=0.95, risk_score=1.0))
+        return client
+
+    @pytest.fixture
+    def handler(self, clef_client):
+        return GuestBotHandler(client=clef_client)
+
+    def test_guest_reply_state_uses_message_body_not_caller(self):
+        message = _guest_reply_message()
+        message.text = "买断广告文案"
+        state = guest_reply_state(message)
+        assert "买断广告文案" in state
+        assert "Caller" not in state
 
     @pytest.mark.asyncio
-    async def test_deletes_only_guest_reply_and_permanent_ban(self, handler):
+    async def test_deletes_only_guest_reply_and_permanent_ban(self, handler, clef_client):
         message = _guest_reply_message(summon_id=55)
         context = MagicMock()
         context.bot.delete_message = AsyncMock()
@@ -124,10 +141,65 @@ class TestGuestBotHandler:
         handled = await handler.handle(message, context)
 
         assert handled is True
+        clef_client.score_profile.assert_awaited_once()
         context.bot.delete_message.assert_awaited_once_with(chat_id=message.chat.id, message_id=99)
         context.bot.ban_chat_member.assert_awaited_once_with(chat_id=message.chat.id, user_id=501)
         ban_kwargs = context.bot.ban_chat_member.await_args.kwargs
         assert "until_date" not in ban_kwargs
+
+    @pytest.mark.asyncio
+    async def test_clef_below_threshold_no_delete_no_ban(self, clef_client):
+        clef_client.score_profile = AsyncMock(return_value=ClefScore(is_ad=0.2, risk_score=0.1))
+        handler = GuestBotHandler(client=clef_client)
+        message = _guest_reply_message(summon_id=55)
+        context = MagicMock()
+        context.bot.delete_message = AsyncMock()
+        context.bot.ban_chat_member = AsyncMock()
+
+        assert await handler.handle(message, context) is True
+        context.bot.delete_message.assert_not_awaited()
+        context.bot.ban_chat_member.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_clef_fail_open_no_delete_no_ban(self, clef_client):
+        clef_client.score_profile = AsyncMock(return_value=None)
+        handler = GuestBotHandler(client=clef_client)
+        message = _guest_reply_message()
+        context = MagicMock()
+        context.bot.delete_message = AsyncMock()
+        context.bot.ban_chat_member = AsyncMock()
+
+        assert await handler.handle(message, context) is True
+        context.bot.delete_message.assert_not_awaited()
+        context.bot.ban_chat_member.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_multiple_guest_replies_scored_and_handled_individually(self, clef_client):
+        clef_client.score_profile = AsyncMock(
+            side_effect=[
+                ClefScore(is_ad=0.95, risk_score=1.0),
+                ClefScore(is_ad=0.1, risk_score=0.0),
+            ]
+        )
+        handler = GuestBotHandler(client=clef_client)
+        context = MagicMock()
+        context.bot.delete_message = AsyncMock()
+        context.bot.ban_chat_member = AsyncMock()
+        context.bot.get_chat_member = AsyncMock(
+            return_value=MagicMock(status=ChatMemberStatus.MEMBER)
+        )
+
+        first = _guest_reply_message(guest_message_id=101)
+        first.from_user = User(id=900001, first_name="BotA", is_bot=True)
+        second = _guest_reply_message(guest_message_id=102)
+        second.from_user = User(id=900002, first_name="BotB", is_bot=True)
+
+        await handler.handle(first, context)
+        await handler.handle(second, context)
+
+        assert clef_client.score_profile.await_count == 2
+        context.bot.delete_message.assert_awaited_once_with(chat_id=first.chat.id, message_id=101)
+        context.bot.ban_chat_member.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_multiple_guest_replies_each_deleted(self, handler):
@@ -181,6 +253,21 @@ class TestGuestBotHandler:
 
         context.bot.delete_message.assert_awaited_once()
         context.bot.ban_chat_member.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_caller_chat_mismatch_deletes_guest_only_on_spam(self, clef_client):
+        clef_client.score_profile = AsyncMock(return_value=ClefScore(is_ad=0.99, risk_score=2.0))
+        handler = GuestBotHandler(client=clef_client)
+        message = _guest_reply_message()
+        message.guest_bot_caller_chat = Chat(id=-999, type="supergroup")
+        context = MagicMock()
+        context.bot.delete_message = AsyncMock()
+        context.bot.ban_chat_member = AsyncMock()
+
+        await handler.handle(message, context)
+
+        context.bot.delete_message.assert_awaited_once()
+        context.bot.ban_chat_member.assert_not_awaited()
 
 
 class TestBotIntegrationGuestBot:

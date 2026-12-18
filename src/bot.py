@@ -18,6 +18,7 @@ from database.models import DatabaseManager
 from handlers.admin_handler import AdminHandler
 from handlers.clef_handler import ClefHandler
 from handlers.guest_bot_handler import GuestBotHandler
+from services.clef_client import clef_client
 from utils.guest_bot_message import guest_bot_reply_filter
 from utils.logger import logger
 from utils.telegram_identity import is_service_user_id, ordinary_user
@@ -34,7 +35,7 @@ class BanhammerBot:
         self.token = Config.BOT_TOKEN
         self.db = None
         self.clef_handler = None
-        self.guest_bot_handler = GuestBotHandler()
+        self.guest_bot_handler = GuestBotHandler(client=clef_client)
         self.admin_handler = AdminHandler()
         self.application = None
 
