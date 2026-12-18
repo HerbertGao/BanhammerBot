@@ -1,11 +1,10 @@
 """配置验证测试"""
 
 import os
-from unittest.mock import patch
 
 import pytest
 
-from config import Config, _validate_bot_token, validate_config
+from config import _validate_bot_token, validate_config
 
 
 class TestBotTokenValidation:

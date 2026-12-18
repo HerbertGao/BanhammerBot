@@ -41,7 +41,6 @@ def _clef_enabled():
         patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
     ):
         cfg.CLEF_ENABLED = True
-        cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
         yield cfg
 
 
@@ -216,11 +215,6 @@ class TestClefStickerFirstMessage:
         context.bot.get_file.assert_not_awaited()
         message.delete.assert_awaited()
         context.bot.ban_chat_member.assert_awaited()
-        assert db.check_blacklist(CHAT_ID, "user", "555") is True
-        assert db.check_blacklist(CHAT_ID, "sticker", SET_NAME) is False
-        assert db.check_blacklist(CHAT_ID, "sticker", FILE_UNIQUE_ID) is False
-        assert db.check_global_blacklist("user", "555") is False
-        assert db.check_global_blacklist("sticker", SET_NAME) is False
         assert db.has_clef_message_scored(CHAT_ID, 555) is True
         assert db.has_clef_join_scored(CHAT_ID, 555) is True
 
@@ -238,9 +232,6 @@ class TestClefStickerFirstMessage:
 
         context.bot.get_sticker_set.assert_awaited_once_with(SET_NAME)
         assert client.score_profile.await_count == 2
-        assert db.check_blacklist(CHAT_ID, "user", "555") is True
-        assert db.check_blacklist(CHAT_ID, "user", "556") is True
-        assert db.check_blacklist(CHAT_ID, "sticker", SET_NAME) is False
 
     @pytest.mark.parametrize("set_name", [_NO_STICKER, None, "", "   "])
     async def test_without_set_name_skips(self, temp_db_path, set_name):
@@ -256,7 +247,6 @@ class TestClefStickerFirstMessage:
         context.bot.ban_chat_member.assert_not_awaited()
         message.delete.assert_not_awaited()
         assert db.has_clef_message_scored(CHAT_ID, 555) is False
-        assert db.check_blacklist(CHAT_ID, "user", "555") is False
 
     @pytest.mark.parametrize("field", ["text", "caption"])
     async def test_text_or_caption_keeps_original_body(self, temp_db_path, field):
@@ -279,8 +269,6 @@ class TestClefStickerFirstMessage:
         client.score_profile.assert_awaited_once_with(
             build_message_state("Ad Bot", "", "加群看项目 日赚10000")
         )
-        assert db.check_blacklist(CHAT_ID, "user", "555") is True
-        assert db.check_blacklist(CHAT_ID, "sticker", SET_NAME) is False
 
     async def test_whitespace_text_uses_sticker_title(self, temp_db_path):
         from services.clef_client import ClefScore
@@ -392,8 +380,6 @@ class TestClefStickerFirstMessage:
             hit = await handler.check_first_message(message, context)
 
         assert hit is True
-        assert db.check_blacklist(CHAT_ID, "user", "555") is True
-        assert db.check_blacklist(CHAT_ID, "sticker", SET_NAME) is False
         context.bot.ban_chat_member.assert_awaited()
 
     async def test_score_failure_does_not_mark(self, temp_db_path):
@@ -422,5 +408,3 @@ class TestClefStickerFirstMessage:
         assert db.has_clef_message_scored(CHAT_ID, 555) is True
         assert db.has_clef_join_scored(CHAT_ID, 555) is False
         context.bot.ban_chat_member.assert_not_awaited()
-        assert db.check_blacklist(CHAT_ID, "user", "555") is False
-        assert db.check_blacklist(CHAT_ID, "sticker", SET_NAME) is False

@@ -54,12 +54,14 @@ pip install -r requirements-dev.txt
 cp env.example .env
 ```
 
-编辑 `.env` 文件：
+编辑 `.env` 文件（见根目录 `env.example`）：
 ```
 BOT_TOKEN=your_bot_token_here
 LOG_LEVEL=INFO
 DATABASE_URL=sqlite:///data/banhammer_bot.db
-ADMIN_USER_IDS=123456789,987654321
+CLOUDFLARE_ACCOUNT_ID=
+CLOUDFLARE_AI_TOKEN=
+CLEF_AUTO_KICK_THRESHOLD=0.80
 ```
 
 ## 代码质量工具
@@ -197,11 +199,13 @@ export PYTHONPATH="${PYTHONPATH}:${PWD}/src"
 
 ### 数据库问题
 
-如果数据库有问题，可以删除并重新创建：
+开发环境可删除 SQLite 文件后重建：
 ```bash
 rm banhammer_bot.db
-python main.py  # 会自动创建新数据库
+python main.py
 ```
+
+从旧版（含黑名单表）迁移时，`init_database()` 会自动备份并 `DROP` 四张黑名单相关表，详见 `src/database/blacklist_purge.py` 与根目录 `README.md` 中的「升级：旧黑名单数据备份与清理」。回滚使用 `restore_blacklist_backup(db_path, backup_json_path)`。
 
 ## 贡献指南
 
