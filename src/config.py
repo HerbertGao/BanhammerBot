@@ -97,6 +97,12 @@ def parse_variant_mode(raw: str | None) -> str:
     return "off"
 
 
+# Telegram banChatMember：until_date 距当前不足约 30 秒或超过约 366 天时按永久封禁
+_TELEGRAM_MIN_BAN_SECONDS = 30
+_TELEGRAM_UNTIL_SLACK_SECONDS = 2
+_MAX_TEMP_BAN_LEAD_SECONDS = 366 * 24 * 3600 - 3600 - _TELEGRAM_UNTIL_SLACK_SECONDS
+
+
 def _parse_chat_ids(name: str) -> frozenset[int]:
     """逗号分隔的群 ID。空表示不按群限制。"""
     raw = os.getenv(name, "")
@@ -126,7 +132,7 @@ class Config:
 
     # clef 封禁时长（秒）；0 表示永久，直至管理员在 Telegram 解封
     BAN_CONFIG = {
-        "ban_duration": _parse_int_env("BAN_DURATION_SECONDS", 0, 0, 366 * 24 * 3600),
+        "ban_duration": _parse_int_env("BAN_DURATION_SECONDS", 0, 0, _MAX_TEMP_BAN_LEAD_SECONDS),
     }
 
     # 网络配置
@@ -196,12 +202,6 @@ class Config:
     }
 
 
-# Telegram：until_date 距当前不足约 30 秒时按永久封禁处理（见 Bot API 说明）
-_TELEGRAM_MIN_BAN_SECONDS = 30
-# 覆盖 time.time() 取整与 API 往返延迟，避免临期限时封禁被当成永久
-_TELEGRAM_UNTIL_SLACK_SECONDS = 2
-
-
 def telegram_ban_until_date(duration_seconds: int | None = None) -> int | None:
     """将 ``BAN_DURATION_SECONDS``（相对秒数）转为 ``ban_chat_member`` 的 ``until_date``（Unix 时间戳）。"""
     if duration_seconds is None:
@@ -209,6 +209,7 @@ def telegram_ban_until_date(duration_seconds: int | None = None) -> int | None:
     if duration_seconds <= 0:
         return None
     effective = max(int(duration_seconds), _TELEGRAM_MIN_BAN_SECONDS)
+    effective = min(effective, _MAX_TEMP_BAN_LEAD_SECONDS)
     return math.ceil(time.time()) + effective + _TELEGRAM_UNTIL_SLACK_SECONDS
 
 

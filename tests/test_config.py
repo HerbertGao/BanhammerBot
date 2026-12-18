@@ -5,7 +5,13 @@ from unittest.mock import patch
 
 import pytest
 
-from config import _validate_bot_token, telegram_ban_until_date, validate_config
+from config import (
+    _MAX_TEMP_BAN_LEAD_SECONDS,
+    _TELEGRAM_UNTIL_SLACK_SECONDS,
+    _validate_bot_token,
+    telegram_ban_until_date,
+    validate_config,
+)
 
 
 class TestBotTokenValidation:
@@ -75,6 +81,12 @@ class TestBanUntilDate:
     def test_fractional_now_adds_slack_beyond_minimum(self):
         with patch("config.time.time", return_value=1_000_000.9):
             assert telegram_ban_until_date(60) == 1_000_063
+
+    def test_duration_capped_below_telegram_max_temp_ban(self):
+        huge = 366 * 24 * 3600
+        with patch("config.time.time", return_value=1_000_000.0):
+            until = telegram_ban_until_date(huge)
+        assert until == 1_000_000 + _MAX_TEMP_BAN_LEAD_SECONDS + _TELEGRAM_UNTIL_SLACK_SECONDS
 
 
 class TestConfigValidation:
