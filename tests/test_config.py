@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from config import Config, _validate_bot_token, validate_config
+from config import _validate_bot_token, telegram_ban_until_date, validate_config
 
 
 class TestBotTokenValidation:
@@ -58,6 +58,19 @@ class TestBotTokenValidation:
         valid_token = "123456789:ABC_def_GHI_jkl_MNO_pqr_sTU_Vwx_yz-1234567890"
         errors = _validate_bot_token(valid_token)
         assert len(errors) == 0
+
+
+class TestBanUntilDate:
+    def test_zero_duration_is_permanent(self):
+        assert telegram_ban_until_date(0) is None
+
+    def test_positive_duration_is_unix_timestamp(self):
+        with patch("config.time.time", return_value=1_000_000.0):
+            assert telegram_ban_until_date(3600) == 1_003_600
+
+    def test_short_duration_respects_telegram_minimum(self):
+        with patch("config.time.time", return_value=1_000_000.0):
+            assert telegram_ban_until_date(5) == 1_000_030
 
 
 class TestConfigValidation:

@@ -1,5 +1,6 @@
 import os
 import re
+import time
 
 from dotenv import load_dotenv
 
@@ -192,6 +193,20 @@ class Config:
         "min_length_ratio": 0.75,
         "inflight_hold_seconds": 30,
     }
+
+
+# Telegram：until_date 早于约 30 秒后时，可能按永久封禁处理
+_TELEGRAM_MIN_BAN_SECONDS = 30
+
+
+def telegram_ban_until_date(duration_seconds: int | None = None) -> int | None:
+    """将 ``BAN_DURATION_SECONDS``（相对秒数）转为 ``ban_chat_member`` 的 ``until_date``（Unix 时间戳）。"""
+    if duration_seconds is None:
+        duration_seconds = Config.BAN_CONFIG.get("ban_duration", 0)
+    if duration_seconds <= 0:
+        return None
+    effective = max(int(duration_seconds), _TELEGRAM_MIN_BAN_SECONDS)
+    return int(time.time()) + effective
 
 
 def _warn_variant_mode(warnings: list[str]) -> None:
