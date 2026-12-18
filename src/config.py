@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import time
@@ -195,8 +196,10 @@ class Config:
     }
 
 
-# Telegram：until_date 早于约 30 秒后时，可能按永久封禁处理
+# Telegram：until_date 距当前不足约 30 秒时按永久封禁处理（见 Bot API 说明）
 _TELEGRAM_MIN_BAN_SECONDS = 30
+# 覆盖 time.time() 取整与 API 往返延迟，避免临期限时封禁被当成永久
+_TELEGRAM_UNTIL_SLACK_SECONDS = 2
 
 
 def telegram_ban_until_date(duration_seconds: int | None = None) -> int | None:
@@ -206,7 +209,7 @@ def telegram_ban_until_date(duration_seconds: int | None = None) -> int | None:
     if duration_seconds <= 0:
         return None
     effective = max(int(duration_seconds), _TELEGRAM_MIN_BAN_SECONDS)
-    return int(time.time()) + effective
+    return math.ceil(time.time()) + effective + _TELEGRAM_UNTIL_SLACK_SECONDS
 
 
 def _warn_variant_mode(warnings: list[str]) -> None:
