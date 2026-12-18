@@ -110,7 +110,6 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             assert await handler.check_first_message(_message(AD, message_id=1), context) is False
             assert (
                 await handler.check_first_message(_message(AD + "💰", message_id=2), context)
@@ -128,7 +127,6 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             hit = await handler.check_first_message(_message(AD), context)
         assert hit is True
         assert client.detail_calls == []
@@ -144,7 +142,6 @@ class TestVariantHandler:
         texts = ["大家好今天只是来打个招呼", AD, AD + "💰", "日.入.5.0.0.0+", "日入5a000+"]
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             first = await handler.check_first_message(_message(texts[0], message_id=1), context)
             assert first is False
             hit = False
@@ -176,7 +173,6 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             hit = False
             for index in range(4):
                 hit = await handler.check_first_message(
@@ -195,7 +191,6 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             await handler.check_first_message(_message("大家好今天只是来打个招呼"), context)
             await handler.check_first_message(_message(AD, message_id=2), context)
         assert client.profile_calls == 1
@@ -229,7 +224,6 @@ class TestVariantHandler:
         context = _context()
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             for index in range(4):
                 message = _message(None, message_id=index + 1, caption=AD)
                 clock.advance(450 if index else 0)

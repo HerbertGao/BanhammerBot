@@ -103,8 +103,7 @@ docker run -d \
 | `DATABASE_URL` | ❌ | sqlite:///data/banhammer_bot.db | 数据库连接URL（Docker环境） |
 | `CLOUDFLARE_ACCOUNT_ID` | ❌ | - | clef-flash（与 `CLOUDFLARE_AI_TOKEN` 齐备时默认启用） |
 | `CLOUDFLARE_AI_TOKEN` | ❌ | - | Cloudflare Workers AI Token |
-| `CLEF_AUTO_KICK_THRESHOLD` | ❌ | 0.80 | 自动封禁阈值 |
-| `BAN_DURATION_SECONDS` | ❌ | 0 | 封禁秒数，0 为永久 |
+| `CLEF_AUTO_KICK_THRESHOLD` | ❌ | 0.80 | 自动封禁阈值（命中后永久封禁，须在 Telegram 手动解封） |
 | `CLEF_VARIANT_MODE` | ❌ | off | 慢变体复评：off / shadow / enforce |
 | `VERSION` | ❌ | latest | 镜像版本 |
 

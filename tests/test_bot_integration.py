@@ -18,7 +18,6 @@ class TestBotIntegration:
         """创建Bot实例"""
         with patch("bot.Config") as mock_config:
             mock_config.BOT_TOKEN = "test_token_123456"
-            mock_config.BAN_CONFIG = {"ban_duration": 0}
             mock_config.LOG_LEVEL = "INFO"
             mock_config.CLEF_AUTO_KICK_THRESHOLD = 0.8
 
@@ -229,7 +228,6 @@ class TestBotIntegration:
         """测试Bot初始化"""
         with patch("bot.Config") as mock_config:
             mock_config.BOT_TOKEN = "test_token"
-            mock_config.BAN_CONFIG = {"ban_duration": 0}
             mock_config.LOG_LEVEL = "INFO"
             mock_config.CLEF_AUTO_KICK_THRESHOLD = 0.8
 

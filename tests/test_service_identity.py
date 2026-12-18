@@ -112,7 +112,6 @@ class TestClefWithoutBlacklist:
         )
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             assert await clef.check_first_message(msg, context) is False
 
         client.score_profile.assert_not_awaited()
@@ -127,7 +126,6 @@ class TestClefWithoutBlacklist:
 
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             assert await clef.check_first_message(first, context) is True
 
         client.score_profile.assert_awaited()
@@ -136,7 +134,6 @@ class TestClefWithoutBlacklist:
         second = _message(user_id=REAL_USER_ID, text="第二条")
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             assert await clef.check_first_message(second, context) is False
         client.score_profile.assert_awaited_once()
 
@@ -148,17 +145,15 @@ class TestClefWithoutBlacklist:
         chat = SimpleNamespace(id=GROUP_ID, title="Fiction Group")
         user = _user(TELEGRAM_SERVICE_USER_ID, first_name="Telegram")
 
-        with patch("handlers.clef_handler.Config") as cfg:
-            cfg.BAN_CONFIG = {"ban_duration": 0}
-            banned = await clef._ban_user(
-                context=context,
-                chat=chat,
-                user=user,
-                score=ClefScore(0.91, 2.5),
-                content="fiction",
-                reason="should not run",
-                action_type="clef_message_ban",
-            )
+        banned = await clef._ban_user(
+            context=context,
+            chat=chat,
+            user=user,
+            score=ClefScore(0.91, 2.5),
+            content="fiction",
+            reason="should not run",
+            action_type="clef_message_ban",
+        )
 
         assert banned is False
         context.bot.ban_chat_member.assert_not_awaited()
@@ -186,6 +181,5 @@ class TestClefWithoutBlacklist:
             context = _context()
             with patch("handlers.clef_handler.Config") as cfg:
                 cfg.CLEF_ENABLED = True
-                cfg.BAN_CONFIG = {"ban_duration": 0}
                 await bot._handle_message(update, context)
             bot.clef_handler.client.score_profile.assert_not_awaited()

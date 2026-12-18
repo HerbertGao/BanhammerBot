@@ -104,7 +104,6 @@ def _clef_enabled():
         patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
     ):
         cfg.CLEF_ENABLED = True
-        cfg.BAN_CONFIG = {"ban_duration": 0}
         yield cfg
 
 

@@ -6,13 +6,13 @@
 
 ### clef 置信度封禁
 
-- **入群评分**：新成员入群时根据昵称 + 简介调用 clef-flash；`is_ad ≥ CLEF_AUTO_KICK_THRESHOLD`（默认 **0.80**）时删服务消息（若有）并本群封禁。
+- **入群评分**：新成员入群时根据昵称 + 简介调用 clef-flash；`is_ad ≥ CLEF_AUTO_KICK_THRESHOLD`（默认 **0.80**）时删服务消息（若有）并**永久**本群封禁。
 - **首条消息评分**：成员首条文本/说明；无字但贴纸带 `set_name` 时，用贴纸包标题（可附带 `set_name`）作正文，不识图。
 - **慢变体复评**（默认关闭，`CLEF_VARIANT_MODE=off`）：已对首条评过分的用户，在证据足够时对**当前消息**再问模型；`enforce` 模式下达标则删当前消息并封禁，`shadow` 只记录 would 动作。
 - **fail-open**：clef API 失败时放行，且不写入「已评分」标记。
 - **豁免**：群主/管理员消息不检测；频道代发、匿名管理员、Telegram 服务身份（如 `777000`）不评分、不封禁。
 
-封禁通过 Telegram `ban_chat_member` 完成，并写入本库 `ban_records` / `action_logs`。**不再**维护本群或通用黑名单，clef 命中后**不会**把用户 ID 写入任何黑名单表。
+封禁通过 Telegram `ban_chat_member`（**不传解封时间，即永久封禁**）完成，并写入本库 `ban_records` / `action_logs`。群主/管理员可在 Telegram 中手动解封；本 Bot **不提供** `/unban`。**不再**维护本群或通用黑名单，clef 命中后**不会**把用户 ID 写入任何黑名单表。
 
 ### 管理员呼叫
 
@@ -55,9 +55,6 @@ CLOUDFLARE_ACCOUNT_ID=
 CLOUDFLARE_AI_TOKEN=
 CLEF_AUTO_KICK_THRESHOLD=0.80
 CLEF_TIMEOUT=15
-
-# 本群封禁时长（秒）；0 = 永久直至在 Telegram 手动解封
-# BAN_DURATION_SECONDS=0
 
 # 慢变体复评：off | shadow | enforce（默认 off）
 # CLEF_VARIANT_MODE=off

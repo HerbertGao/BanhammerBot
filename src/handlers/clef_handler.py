@@ -13,7 +13,7 @@ from telegram import Chat, ChatMemberUpdated, InlineKeyboardMarkup, Message, Upd
 from telegram.constants import ChatMemberStatus, MessageOriginType
 from telegram.ext import ContextTypes
 
-from config import Config, telegram_ban_until_date
+from config import Config
 from database.models import DatabaseManager
 from services.clef_client import ClefClient, ClefScore, clef_client
 from services.sticker_set_cache import lookup_sticker_set_title
@@ -489,11 +489,7 @@ class ClefHandler:
             return False
 
         try:
-            await context.bot.ban_chat_member(
-                chat_id=chat.id,
-                user_id=user.id,
-                until_date=telegram_ban_until_date(),
-            )
+            await context.bot.ban_chat_member(chat_id=chat.id, user_id=user.id)
         except Exception as e:
             logger.error(f"clef: 封禁用户失败 user={user.id}: {e}", exc_info=True)
             return False

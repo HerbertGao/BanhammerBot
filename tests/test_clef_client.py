@@ -369,7 +369,6 @@ class TestClefBanRecords:
             patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
         ):
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             hit = await handler.check_first_message(message, context)
 
         assert hit is True
@@ -411,7 +410,6 @@ class TestClefBanRecords:
 
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             hit = await handler.check_first_message(message, context)
 
         assert hit is False
@@ -501,7 +499,6 @@ class TestClefJoin:
 
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             await handler.handle_chat_member(update, context)
 
         client.score_profile.assert_not_awaited()
@@ -529,7 +526,6 @@ class TestClefJoin:
             patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
         ):
             cfg.CLEF_ENABLED = True
-            cfg.BAN_CONFIG = {"ban_duration": 0}
             await handler.handle_chat_member(update, context)
 
         assert db.has_clef_join_scored(chat.id, 555) is True

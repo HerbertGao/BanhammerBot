@@ -1,7 +1,5 @@
-import math
 import os
 import re
-import time
 
 from dotenv import load_dotenv
 
@@ -97,26 +95,6 @@ def parse_variant_mode(raw: str | None) -> str:
     return "off"
 
 
-# Telegram banChatMember：until_date 距当前不足约 30 秒或超过约 366 天时按永久封禁
-_TELEGRAM_MIN_BAN_SECONDS = 30
-_TELEGRAM_UNTIL_SLACK_SECONDS = 2
-_MAX_TEMP_BAN_LEAD_SECONDS = 366 * 24 * 3600 - 3600 - _TELEGRAM_UNTIL_SLACK_SECONDS
-
-
-def _parse_ban_duration_seconds() -> int:
-    """解析 BAN_DURATION_SECONDS；超限钳位到 Telegram 允许的临时封禁上限，而非回退为 0（永久）。"""
-    raw = os.getenv("BAN_DURATION_SECONDS")
-    if raw is None or not str(raw).strip():
-        return 0
-    try:
-        value = int(str(raw).strip())
-    except ValueError:
-        return 0
-    if value < 0:
-        return 0
-    return min(value, _MAX_TEMP_BAN_LEAD_SECONDS)
-
-
 def _parse_chat_ids(name: str) -> frozenset[int]:
     """逗号分隔的群 ID。空表示不按群限制。"""
     raw = os.getenv(name, "")
@@ -143,11 +121,6 @@ class Config:
 
     # 数据库配置
     DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///banhammer_bot.db")
-
-    # clef 封禁时长（秒）；0 表示永久，直至管理员在 Telegram 解封
-    BAN_CONFIG = {
-        "ban_duration": _parse_ban_duration_seconds(),
-    }
 
     # 网络配置
     NETWORK_CONFIG = {
@@ -214,17 +187,6 @@ class Config:
         "min_length_ratio": 0.75,
         "inflight_hold_seconds": 30,
     }
-
-
-def telegram_ban_until_date(duration_seconds: int | None = None) -> int | None:
-    """将 ``BAN_DURATION_SECONDS``（相对秒数）转为 ``ban_chat_member`` 的 ``until_date``（Unix 时间戳）。"""
-    if duration_seconds is None:
-        duration_seconds = Config.BAN_CONFIG.get("ban_duration", 0)
-    if duration_seconds <= 0:
-        return None
-    effective = max(int(duration_seconds), _TELEGRAM_MIN_BAN_SECONDS)
-    effective = min(effective, _MAX_TEMP_BAN_LEAD_SECONDS)
-    return math.ceil(time.time()) + effective + _TELEGRAM_UNTIL_SLACK_SECONDS
 
 
 def _warn_variant_mode(warnings: list[str]) -> None:

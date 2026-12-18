@@ -1,17 +1,10 @@
 """配置验证测试"""
 
 import os
-from unittest.mock import patch
 
 import pytest
 
-from config import (
-    _MAX_TEMP_BAN_LEAD_SECONDS,
-    _TELEGRAM_UNTIL_SLACK_SECONDS,
-    _validate_bot_token,
-    telegram_ban_until_date,
-    validate_config,
-)
+from config import _validate_bot_token, validate_config
 
 
 class TestBotTokenValidation:
@@ -64,35 +57,6 @@ class TestBotTokenValidation:
         valid_token = "123456789:ABC_def_GHI_jkl_MNO_pqr_sTU_Vwx_yz-1234567890"
         errors = _validate_bot_token(valid_token)
         assert len(errors) == 0
-
-
-class TestBanUntilDate:
-    def test_zero_duration_is_permanent(self):
-        assert telegram_ban_until_date(0) is None
-
-    def test_positive_duration_is_unix_timestamp(self):
-        with patch("config.time.time", return_value=1_000_000.0):
-            assert telegram_ban_until_date(3600) == 1_003_602
-
-    def test_short_duration_respects_telegram_minimum(self):
-        with patch("config.time.time", return_value=1_000_000.0):
-            assert telegram_ban_until_date(5) == 1_000_032
-
-    def test_fractional_now_adds_slack_beyond_minimum(self):
-        with patch("config.time.time", return_value=1_000_000.9):
-            assert telegram_ban_until_date(60) == 1_000_063
-
-    def test_duration_capped_below_telegram_max_temp_ban(self):
-        huge = 366 * 24 * 3600
-        with patch("config.time.time", return_value=1_000_000.0):
-            until = telegram_ban_until_date(huge)
-        assert until == 1_000_000 + _MAX_TEMP_BAN_LEAD_SECONDS + _TELEGRAM_UNTIL_SLACK_SECONDS
-
-    def test_oversized_env_ban_duration_clamps_not_permanent(self, monkeypatch):
-        from config import _parse_ban_duration_seconds
-
-        monkeypatch.setenv("BAN_DURATION_SECONDS", str(366 * 24 * 3600))
-        assert _parse_ban_duration_seconds() == _MAX_TEMP_BAN_LEAD_SECONDS
 
 
 class TestConfigValidation:
