@@ -5,6 +5,7 @@ from telegram import Message, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
+    ApplicationHandlerStop,
     ChatMemberHandler,
     CommandHandler,
     ContextTypes,
@@ -229,6 +230,7 @@ class BanhammerBot:
         if message is None:
             return
         await self.guest_bot_handler.handle(message, context)
+        raise ApplicationHandlerStop()
 
     async def _handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         message = update.message

@@ -1,11 +1,13 @@
 """Guest bot 召唤广告拦截测试。"""
 
+from datetime import datetime, timezone
 from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from telegram import Chat, Message, Update, User
 from telegram.constants import ChatMemberStatus
+from telegram.ext import Application, ApplicationHandlerStop, ExtBot
 
 from bot import BanhammerBot
 from handlers.guest_bot_handler import GuestBotHandler
@@ -227,14 +229,68 @@ class TestBotIntegrationGuestBot:
         admin_mock.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_guest_bot_reply_handler(self, bot_instance):
+    async def test_guest_bot_reply_handler_raises_stop(self, bot_instance):
         update = MagicMock(spec=Update)
         update.message = _guest_reply_message()
-        update.message.text = "/buy spam"
 
         with patch.object(
             bot_instance.guest_bot_handler, "handle", new_callable=AsyncMock
         ) as guest_mock:
-            await bot_instance._handle_guest_bot_reply(update, MagicMock())
+            with pytest.raises(ApplicationHandlerStop):
+                await bot_instance._handle_guest_bot_reply(update, MagicMock())
 
         guest_mock.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_guest_slash_reply_does_not_run_start_command(self, temp_db_path):
+        token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
+        with patch("bot.Config") as mock_config:
+            mock_config.BOT_TOKEN = token
+            mock_config.LOG_LEVEL = "INFO"
+            mock_config.CLEF_ENABLED = False
+            mock_config.CLEF_AUTO_KICK_THRESHOLD = 0.85
+            mock_config.VARIANT_REVIEW_CONFIG = {"mode": "off"}
+
+            bot = BanhammerBot()
+            bot.db.db_path = temp_db_path
+            bot.db.init_database()
+
+            start_mock = AsyncMock()
+            bot._handle_start = start_mock
+            bot.guest_bot_handler.handle = AsyncMock()
+
+            application = Application.builder().token(token).build()
+            bot._register_handlers(application)
+
+            message = Message.de_json(
+                {
+                    "message_id": 401,
+                    "date": int(datetime.now(timezone.utc).timestamp()),
+                    "chat": {"id": -100200, "type": "supergroup"},
+                    "from": {"id": 900001, "is_bot": True, "first_name": "AdBot"},
+                    "text": "/start http://ad.example",
+                    "guest_query_id": "guest-q-1",
+                    "guest_bot_caller_user": {
+                        "id": 501,
+                        "is_bot": False,
+                        "first_name": "Caller",
+                    },
+                },
+                None,
+            )
+            update = Update(update_id=1, message=message)
+
+            with patch.object(
+                ExtBot,
+                "get_me",
+                AsyncMock(return_value=User(id=1, is_bot=True, first_name="Ban", username="bh")),
+            ):
+                await application.initialize()
+                try:
+                    await application.process_update(update)
+                finally:
+                    await application.shutdown()
+
+        bot.guest_bot_handler.handle.assert_awaited_once()
+        start_mock.assert_not_awaited()
+
