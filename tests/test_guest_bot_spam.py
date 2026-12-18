@@ -11,8 +11,8 @@ from telegram.ext import Application, ApplicationHandlerStop, ExtBot
 
 from bot import BanhammerBot
 from handlers.guest_bot_handler import GuestBotHandler, guest_reply_body, guest_reply_state
-from services.clef_prompt import build_context_questions
 from services.clef_client import ClefScore
+from services.clef_prompt import build_context_questions
 from utils.guest_bot_message import (
     guest_bot_caller_user,
     guest_bot_reply_filter,
