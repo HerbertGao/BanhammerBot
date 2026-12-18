@@ -79,6 +79,27 @@ def inline_button_texts(message: Message) -> list[str]:
     return labels
 
 
+def inline_button_parts(message: Message) -> list[str]:
+    """inline 按钮可见文字，并在有 URL 时附上链接目标（供 clef 评分）。"""
+    markup = getattr(message, "reply_markup", None)
+    if not isinstance(markup, InlineKeyboardMarkup):
+        return []
+    parts: list[str] = []
+    for row in markup.inline_keyboard:
+        for button in row:
+            raw_text = getattr(button, "text", None)
+            label = raw_text.strip() if isinstance(raw_text, str) else ""
+            raw_url = getattr(button, "url", None)
+            url = raw_url.strip() if isinstance(raw_url, str) else ""
+            if url and label:
+                parts.append(f"{label} {url}")
+            elif url:
+                parts.append(url)
+            elif label:
+                parts.append(label)
+    return parts
+
+
 def forward_origin_display_name(message: Message) -> str:
     """转发来源在客户端展示的昵称或聊天标题；非转发或读不到时返回空串。"""
     origin = getattr(message, "forward_origin", None)
@@ -125,7 +146,7 @@ def message_text_for_scoring(message: Message, base_text: str) -> str:
     if forward_label:
         parts.append(f"转发来源：{forward_label}")
 
-    buttons = inline_button_texts(message)
+    buttons = inline_button_parts(message)
     if buttons:
         parts.append("按钮：" + "、".join(buttons))
 
