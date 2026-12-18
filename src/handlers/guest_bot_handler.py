@@ -9,8 +9,15 @@ from telegram.constants import ChatMemberStatus
 from telegram.ext import ContextTypes
 
 from config import Config
-from handlers.clef_handler import build_message_state, message_text_for_scoring, plain_message_text
+from handlers.clef_handler import (
+    format_sticker_set_message,
+    message_text_for_scoring,
+    plain_message_text,
+    sticker_set_name,
+)
 from services.clef_client import ClefClient, clef_client
+from services.clef_prompt import build_context_questions, build_context_review_state
+from services.sticker_set_cache import lookup_sticker_set_title
 from utils.guest_bot_message import (
     caller_is_bannable,
     guest_bot_caller_chat,
@@ -21,11 +28,25 @@ from utils.guest_bot_message import (
 from utils.logger import logger
 
 
-def guest_reply_state(message: Message) -> str:
-    """送入 clef 的 state：仅 guest 回复正文（含说明、按钮等），不含召唤者资料。"""
-    body = message_text_for_scoring(message, plain_message_text(message))
-    state = build_message_state("", "", body)
-    return str(state)
+async def guest_reply_body(message: Message, bot) -> str:
+    """guest 回复可评分正文：文字/说明、按钮与链接、无字贴纸包标题等。"""
+    text = plain_message_text(message)
+    if not text:
+        set_name = sticker_set_name(message)
+        if set_name:
+            title = await lookup_sticker_set_title(bot, set_name)
+            text = format_sticker_set_message(title, set_name)
+    return message_text_for_scoring(message, text)
+
+
+def guest_reply_state_from_body(body: str) -> str:
+    """送入 clef 的 state：只评当前 guest 消息，不把空资料当成账号广告判据。"""
+    return build_context_review_state("", "", body, [])
+
+
+async def guest_reply_state(message: Message, bot) -> str:
+    body = await guest_reply_body(message, bot)
+    return guest_reply_state_from_body(body)
 
 
 class GuestBotHandler:
@@ -43,8 +64,18 @@ class GuestBotHandler:
         caller_chat = guest_bot_caller_chat(message) or message.chat
         query_id = guest_query_id(message)
 
-        state = guest_reply_state(message)
-        score = await self.clef.score_profile(state)
+        body = await guest_reply_body(message, context.bot)
+        if not body.strip():
+            logger.info(
+                "[GUEST_BOT_SPAM] 无可评分正文（fail-open），放行 guest 回复 | "
+                f"chat_id={message.chat.id} guest_message_id={message.message_id} "
+                f"caller_id={caller.id if caller else None} guest_query_id={query_id}"
+            )
+            return True
+
+        state = guest_reply_state_from_body(body)
+        questions = build_context_questions()
+        score = await self.clef.score_profile(state, questions=questions)
 
         if score is None:
             logger.info(

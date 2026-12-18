@@ -5,12 +5,13 @@ from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Chat, Message, Update, User
+from telegram import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update, User
 from telegram.constants import ChatMemberStatus
 from telegram.ext import Application, ApplicationHandlerStop, ExtBot
 
 from bot import BanhammerBot
-from handlers.guest_bot_handler import GuestBotHandler, guest_reply_state
+from handlers.guest_bot_handler import GuestBotHandler, guest_reply_body, guest_reply_state
+from services.clef_prompt import build_context_questions
 from services.clef_client import ClefScore
 from utils.guest_bot_message import (
     guest_bot_caller_user,
@@ -121,12 +122,44 @@ class TestGuestBotHandler:
     def handler(self, clef_client):
         return GuestBotHandler(client=clef_client)
 
-    def test_guest_reply_state_uses_message_body_not_caller(self):
+    @pytest.mark.asyncio
+    async def test_guest_reply_state_uses_message_body_not_caller(self):
         message = _guest_reply_message()
         message.text = "买断广告文案"
-        state = guest_reply_state(message)
+        bot = AsyncMock()
+        state = await guest_reply_state(message, bot)
         assert "买断广告文案" in state
+        assert "当前消息（只判断这一条）" in state
         assert "Caller" not in state
+
+    @pytest.mark.asyncio
+    async def test_guest_reply_body_includes_inline_button_urls(self):
+        message = _guest_reply_message()
+        message.text = None
+        message.reply_markup = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("领取", url="https://spam.example/offer")]]
+        )
+        bot = AsyncMock()
+        body = await guest_reply_body(message, bot)
+        assert "https://spam.example/offer" in body
+
+    @pytest.mark.asyncio
+    async def test_empty_body_fail_open_without_clef(self, clef_client):
+        handler = GuestBotHandler(client=clef_client)
+        message = _guest_reply_message()
+        message.text = None
+        message.sticker = MagicMock(set_name="pack_by_name_only")
+        context = MagicMock()
+        context.bot = AsyncMock()
+        context.bot.delete_message = AsyncMock()
+        with patch(
+            "handlers.guest_bot_handler.lookup_sticker_set_title",
+            new_callable=AsyncMock,
+            return_value="",
+        ):
+            assert await handler.handle(message, context) is True
+        clef_client.score_profile.assert_not_awaited()
+        context.bot.delete_message.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_deletes_only_guest_reply_and_permanent_ban(self, handler, clef_client):
@@ -142,6 +175,8 @@ class TestGuestBotHandler:
 
         assert handled is True
         clef_client.score_profile.assert_awaited_once()
+        score_kwargs = clef_client.score_profile.await_args.kwargs
+        assert score_kwargs.get("questions") == build_context_questions()
         context.bot.delete_message.assert_awaited_once_with(chat_id=message.chat.id, message_id=99)
         context.bot.ban_chat_member.assert_awaited_once_with(chat_id=message.chat.id, user_id=501)
         ban_kwargs = context.bot.ban_chat_member.await_args.kwargs

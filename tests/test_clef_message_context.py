@@ -93,8 +93,8 @@ class TestMessageTextForScoring:
         enriched = message_text_for_scoring(message, "58456518451")
         assert enriched.startswith("58456518451\n")
         assert "转发来源：帽子路线查/人查/档" in enriched
-        assert "按钮：网逃人车轨迹微信查档" in enriched
-        assert "查档业务点此联系负责人" in enriched
+        assert "按钮：网逃人车轨迹微信查档 https://example.com/1" in enriched
+        assert "查档业务点此联系负责人 https://example.com/5" in enriched
 
 
 @contextmanager
