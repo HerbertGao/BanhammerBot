@@ -289,10 +289,10 @@ def _first_message_mocks():
 
 
 @pytest.mark.asyncio
-class TestClefBanAddsBlacklist:
-    """clef 命中阈值时写入本群 user 黑名单，不写入通用黑名单。"""
+class TestClefBanRecords:
+    """clef 封禁写入 ban_records / action_logs，不再写黑名单表。"""
 
-    async def test_ban_user_adds_group_blacklist(self, temp_db_path):
+    async def test_ban_user_adds_ban_record(self, temp_db_path):
         from database.models import DatabaseManager
         from handlers.clef_handler import ClefHandler
         from services.clef_client import ClefScore
@@ -325,52 +325,12 @@ class TestClefBanAddsBlacklist:
             action_type="clef_join_ban",
         )
 
-        assert db.check_blacklist(chat.id, "user", "424242") is True
-        assert db.check_global_blacklist("user", "424242") is False  # 未开贡献
+        logs = db.get_action_logs(chat.id, limit=5)
+        assert logs and logs[0]["action_type"] == "clef_join_ban"
         context.bot.ban_chat_member.assert_awaited()
 
-    async def test_ban_user_does_not_publish_user_id_globally(self, temp_db_path):
-        from database.models import DatabaseManager
-        from handlers.clef_handler import ClefHandler
-        from services.clef_client import ClefScore
-
-        db = DatabaseManager(db_path=temp_db_path)
-        chat_id = -100888
-        db.update_group_settings(chat_id, contribute_to_global=True)
-
-        handler = ClefHandler(db=db)
-
-        chat = MagicMock()
-        chat.id = chat_id
-        chat.title = "Contributing"
-
-        user = MagicMock()
-        user.id = 777
-        user.username = "ad"
-        user.mention_html = MagicMock(return_value="ad")
-
-        context = MagicMock()
-        context.bot.id = 1
-        context.bot.ban_chat_member = AsyncMock()
-        context.bot.send_message = AsyncMock()
-
-        score = ClefScore(is_ad=0.96, risk_score=2.9)
-        banned = await handler._ban_user(
-            context=context,
-            chat=chat,
-            user=user,
-            score=score,
-            content="msg",
-            reason="clef-flash 首条消息检测命中 (is_ad=0.960, risk=2.90)",
-            action_type="clef_message_ban",
-        )
-
-        assert banned is True
-        assert db.check_blacklist(chat_id, "user", "777") is True
-        assert db.check_global_blacklist("user", "777") is False
-
-    async def test_check_first_message_triggers_blacklist(self, temp_db_path):
-        """首条消息超阈值整条路径应加黑名单。"""
+    async def test_check_first_message_triggers_ban(self, temp_db_path):
+        """首条消息超阈值整条路径应封禁。"""
         from database.models import DatabaseManager
         from handlers.clef_handler import ClefHandler
         from services.clef_client import ClefClient, ClefScore
@@ -409,15 +369,9 @@ class TestClefBanAddsBlacklist:
             patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
         ):
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {
-                "ban_duration": 0,
-                "log_actions": False,
-                "auto_ban_on_blacklist": True,
-            }
             hit = await handler.check_first_message(message, context)
 
         assert hit is True
-        assert db.check_blacklist(-100555, "user", "555") is True
         assert db.has_clef_message_scored(-100555, 555) is True
         assert db.has_clef_join_scored(-100555, 555) is True
         message.delete.assert_awaited()
@@ -456,12 +410,10 @@ class TestClefBanAddsBlacklist:
 
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
             hit = await handler.check_first_message(message, context)
 
         assert hit is False
         assert db.has_clef_message_scored(message.chat.id, message.from_user.id) is False
-        assert db.check_blacklist(message.chat.id, "user", "555") is True
 
     async def test_below_threshold_marks_message_only(self, temp_db_path):
         from database.models import DatabaseManager
@@ -530,36 +482,12 @@ class TestClefJoin:
 
         client.score_profile.assert_not_awaited()
 
-    async def test_listed_user_rejoin_bans_without_clef(self, temp_db_path):
+    async def test_rejoin_after_join_scored_skips_without_ban(self, temp_db_path):
         from database.models import DatabaseManager
         from handlers.clef_handler import ClefHandler
         from services.clef_client import ClefClient
 
         db = DatabaseManager(db_path=temp_db_path)
-        db.add_to_blacklist(-100555, "user", "555", created_by=1)
-        client = ClefClient(account_id="a", api_token="t", enabled=True)
-        client.score_profile = AsyncMock()
-        handler = ClefHandler(db=db, client=client)
-        update, _chat = _join_update()
-        context = MagicMock()
-        context.bot.ban_chat_member = AsyncMock()
-        context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
-
-        with patch("handlers.clef_handler.Config") as cfg:
-            cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0}
-            await handler.handle_chat_member(update, context)
-
-        client.score_profile.assert_not_awaited()
-        context.bot.ban_chat_member.assert_awaited()
-
-    async def test_scored_and_listed_rejoin_still_bans(self, temp_db_path):
-        from database.models import DatabaseManager
-        from handlers.clef_handler import ClefHandler
-        from services.clef_client import ClefClient
-
-        db = DatabaseManager(db_path=temp_db_path)
-        db.add_to_blacklist(-100555, "user", "555", created_by=1)
         db.mark_clef_join_scored(-100555, 555)
         client = ClefClient(account_id="a", api_token="t", enabled=True)
         client.score_profile = AsyncMock()
@@ -571,11 +499,10 @@ class TestClefJoin:
 
         with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0}
             await handler.handle_chat_member(update, context)
 
         client.score_profile.assert_not_awaited()
-        context.bot.ban_chat_member.assert_awaited()
+        context.bot.ban_chat_member.assert_not_awaited()
 
     async def test_join_ban_marks_both_paths(self, temp_db_path):
         from database.models import DatabaseManager
@@ -599,7 +526,6 @@ class TestClefJoin:
             patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
         ):
             cfg.CLEF_ENABLED = True
-            cfg.BLACKLIST_CONFIG = {"ban_duration": 0, "log_actions": False}
             await handler.handle_chat_member(update, context)
 
         assert db.has_clef_join_scored(chat.id, 555) is True

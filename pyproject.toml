@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "banhammer-bot"
 version = "1.0.0"
-description = "Telegram 群组管理机器人，用于黑名单管理和垃圾消息防护"
+description = "Telegram 群组 clef 广告检测与管理员呼叫 Bot"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [

@@ -140,12 +140,6 @@ class TestBotIntegrationGuestBot:
     def bot_instance(self, temp_db_path):
         with patch("bot.Config") as mock_config:
             mock_config.BOT_TOKEN = "test_token_123456"
-            mock_config.BLACKLIST_CONFIG = {
-                "auto_ban_on_blacklist": True,
-                "ban_duration": 0,
-                "log_actions": False,
-            }
-            mock_config.ADMIN_USER_IDS = [999]
             mock_config.LOG_LEVEL = "INFO"
             mock_config.CLEF_ENABLED = False
 
@@ -169,12 +163,12 @@ class TestBotIntegrationGuestBot:
             bot_instance.guest_bot_handler, "handle", new_callable=AsyncMock, return_value=False
         ) as guest_mock:
             with patch.object(
-                bot_instance.blacklist_handler, "check_blacklist", new_callable=AsyncMock
-            ) as blacklist_mock:
+                bot_instance.clef_handler, "check_first_message", new_callable=AsyncMock
+            ) as clef_mock:
                 await bot_instance._handle_message(update, MagicMock())
 
         guest_mock.assert_awaited_once()
-        blacklist_mock.assert_not_awaited()
+        clef_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_guest_bot_handled_before_blacklist(self, bot_instance):
@@ -185,9 +179,9 @@ class TestBotIntegrationGuestBot:
             bot_instance.guest_bot_handler, "handle", new_callable=AsyncMock, return_value=True
         ) as guest_mock:
             with patch.object(
-                bot_instance.blacklist_handler, "check_blacklist", new_callable=AsyncMock
-            ) as blacklist_mock:
+                bot_instance.clef_handler, "check_first_message", new_callable=AsyncMock
+            ) as clef_mock:
                 await bot_instance._handle_message(update, MagicMock())
 
         guest_mock.assert_awaited_once()
-        blacklist_mock.assert_not_awaited()
+        clef_mock.assert_not_awaited()
