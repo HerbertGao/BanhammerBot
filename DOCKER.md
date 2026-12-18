@@ -101,7 +101,11 @@ docker run -d \
 | `BOT_TOKEN` | ✅ | - | Telegram Bot Token |
 | `LOG_LEVEL` | ❌ | INFO | 日志级别 |
 | `DATABASE_URL` | ❌ | sqlite:///data/banhammer_bot.db | 数据库连接URL（Docker环境） |
-| `ADMIN_USER_IDS` | ❌ | - | 管理员用户ID列表（逗号分隔） |
+| `CLOUDFLARE_ACCOUNT_ID` | ❌ | - | clef-flash（与 `CLOUDFLARE_AI_TOKEN` 齐备时默认启用） |
+| `CLOUDFLARE_AI_TOKEN` | ❌ | - | Cloudflare Workers AI Token |
+| `CLEF_AUTO_KICK_THRESHOLD` | ❌ | 0.80 | 自动封禁阈值 |
+| `BAN_DURATION_SECONDS` | ❌ | 0 | 封禁秒数，0 为永久 |
+| `CLEF_VARIANT_MODE` | ❌ | off | 慢变体复评：off / shadow / enforce |
 | `VERSION` | ❌ | latest | 镜像版本 |
 
 **注意**：所有环境变量都通过 `.env` 文件配置，Docker 容器会自动读取该文件。
@@ -183,7 +187,7 @@ ghcr.io/your-username/banhammerbot-amd64:latest    # AMD64 架构
 - `BOT_TOKEN`: Telegram Bot Token
 - `LOG_LEVEL`: 日志级别
 - `DATABASE_URL`: 数据库连接URL
-- `ADMIN_USER_IDS`: 管理员用户ID列表
+- `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_AI_TOKEN`: clef 检测（可选）
 
 ## 生产环境部署
 
@@ -217,7 +221,8 @@ cat > /opt/banhammer/.env << EOF
 BOT_TOKEN=your_bot_token_here
 LOG_LEVEL=INFO
 DATABASE_URL=sqlite:///data/banhammer_bot.db
-ADMIN_USER_IDS=123456789,987654321
+CLOUDFLARE_ACCOUNT_ID=
+CLOUDFLARE_AI_TOKEN=
 VERSION=v1.0.0
 EOF
 ```
@@ -290,7 +295,7 @@ netstat -tlnp | grep 8080
 docker logs banhammer-bot
 
 # 检查环境变量
-docker exec banhammer-bot env | grep -E "(BOT_TOKEN|LOG_LEVEL|ADMIN_USER_IDS)"
+docker exec banhammer-bot env | grep -E "(BOT_TOKEN|LOG_LEVEL|CLOUDFLARE_|CLEF_)"
 ```
 
 #### 2. 权限问题
@@ -351,13 +356,16 @@ sudo tee /etc/logrotate.d/banhammer << EOF
 EOF
 ```
 
-### 3. 数据库优化
+### 3. 数据库维护
+
+升级带黑名单的旧库时，Bot 启动会在数据目录生成 `*.blacklist_backup.*.json` 并删除旧黑名单表，说明见根目录 `README.md`。
+
 ```bash
-# 定期清理数据库
+# 清理过期变体样本（Bot 每日任务也会执行）
 docker exec banhammer-bot python -c "
 from database.models import DatabaseManager
-db = DatabaseManager()
-db.cleanup_invalid_blacklist_items()
+db = DatabaseManager('/app/data/banhammer_bot.db')
+print(db.cleanup_variant_tracking())
 "
 ```
 

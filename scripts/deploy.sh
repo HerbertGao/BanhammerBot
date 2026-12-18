@@ -152,7 +152,7 @@ show_help() {
     echo "  BOT_TOKEN      必需，Telegram Bot Token"
     echo "  LOG_LEVEL      可选，日志级别 (默认: INFO)"
     echo "  DATABASE_URL   可选，数据库URL (默认: sqlite:///data/banhammer_bot.db)"
-    echo "  ADMIN_USER_IDS 可选，管理员用户ID列表"
+    echo "  CLOUDFLARE_* / CLEF_*  可选，clef 入群与首条检测（见 env.example）"
     echo ""
     echo "脚本环境变量:"
     echo "  VERSION        可选，镜像版本 (默认: latest)"
