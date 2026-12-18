@@ -103,6 +103,20 @@ _TELEGRAM_UNTIL_SLACK_SECONDS = 2
 _MAX_TEMP_BAN_LEAD_SECONDS = 366 * 24 * 3600 - 3600 - _TELEGRAM_UNTIL_SLACK_SECONDS
 
 
+def _parse_ban_duration_seconds() -> int:
+    """解析 BAN_DURATION_SECONDS；超限钳位到 Telegram 允许的临时封禁上限，而非回退为 0（永久）。"""
+    raw = os.getenv("BAN_DURATION_SECONDS")
+    if raw is None or not str(raw).strip():
+        return 0
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return 0
+    if value < 0:
+        return 0
+    return min(value, _MAX_TEMP_BAN_LEAD_SECONDS)
+
+
 def _parse_chat_ids(name: str) -> frozenset[int]:
     """逗号分隔的群 ID。空表示不按群限制。"""
     raw = os.getenv(name, "")
@@ -132,7 +146,7 @@ class Config:
 
     # clef 封禁时长（秒）；0 表示永久，直至管理员在 Telegram 解封
     BAN_CONFIG = {
-        "ban_duration": _parse_int_env("BAN_DURATION_SECONDS", 0, 0, _MAX_TEMP_BAN_LEAD_SECONDS),
+        "ban_duration": _parse_ban_duration_seconds(),
     }
 
     # 网络配置

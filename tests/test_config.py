@@ -88,6 +88,12 @@ class TestBanUntilDate:
             until = telegram_ban_until_date(huge)
         assert until == 1_000_000 + _MAX_TEMP_BAN_LEAD_SECONDS + _TELEGRAM_UNTIL_SLACK_SECONDS
 
+    def test_oversized_env_ban_duration_clamps_not_permanent(self, monkeypatch):
+        from config import _parse_ban_duration_seconds
+
+        monkeypatch.setenv("BAN_DURATION_SECONDS", str(366 * 24 * 3600))
+        assert _parse_ban_duration_seconds() == _MAX_TEMP_BAN_LEAD_SECONDS
+
 
 class TestConfigValidation:
     """测试配置完整性验证"""
