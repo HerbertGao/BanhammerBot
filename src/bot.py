@@ -16,6 +16,7 @@ from database.models import DatabaseManager
 from handlers.admin_handler import AdminHandler
 from handlers.blacklist_handler import BlacklistHandler
 from handlers.clef_handler import ClefHandler
+from handlers.guest_bot_handler import GuestBotHandler
 from utils.logger import logger
 from utils.telegram_identity import ordinary_user
 
@@ -38,6 +39,7 @@ class BanhammerBot:
         self.db = None
         self.blacklist_handler = None
         self.clef_handler = None
+        self.guest_bot_handler = GuestBotHandler()
         self.application = None
 
         if not self.token:
@@ -387,6 +389,13 @@ class BanhammerBot:
         """处理普通消息"""
         message = update.message
         if not message:
+            return
+
+        sender = message.from_user
+        if sender is not None and sender.is_bot:
+            if await self.guest_bot_handler.handle(message, context):
+                return
+            logger.debug(f"跳过非 guest 的 bot 消息: bot_id={sender.id} chat_id={message.chat.id}")
             return
 
         # 记录消息的基本信息用于诊断（仅在DEBUG模式下构建字典以提高性能）
