@@ -88,6 +88,24 @@ class TestFormatContactShareText:
         assert "ORG:Spam Ltd" in text
         _assert_no_phone_in_scoring_text(text, SPAM_PHONE)
 
+    def test_vcard_grouped_tel_lines_stripped(self):
+        vcard = "BEGIN:VCARD\n" "item1.TEL;TYPE=CELL:+44111222333\n" "ORG:Evil Corp\n" "END:VCARD"
+        text = format_contact_share_text(
+            _contact(first_name=None, last_name=None, phone_number="+1", vcard=vcard)
+        )
+        _assert_no_phone_in_scoring_text(text, "+44111222333")
+        assert "+44111222333" not in text
+        assert "ORG:Evil Corp" in text
+
+    def test_vcard_only_grouped_tel_skips_scoring(self):
+        vcard = "BEGIN:VCARD\nitem1.TEL;TYPE=VOICE:+123\nEND:VCARD"
+        assert (
+            format_contact_share_text(
+                _contact(first_name=None, last_name=None, phone_number="+123", vcard=vcard)
+            )
+            == ""
+        )
+
     def test_vcard_tel_lines_stripped(self):
         vcard = (
             "BEGIN:VCARD\n"

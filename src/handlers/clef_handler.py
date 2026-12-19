@@ -167,7 +167,7 @@ def sticker_set_name(message: Message) -> str:
 
 
 _VCARD_SCORING_MAX_LEN = 500
-_VCARD_TEL_LINE = re.compile(r"^TEL(?:;[^:]*)?:", re.IGNORECASE)
+_VCARD_TEL_LINE = re.compile(r"^(?:[A-Za-z0-9-]+\.)?TEL(?:;[^:]*)?:", re.IGNORECASE)
 _VCARD_ENVELOPE_PREFIXES = ("BEGIN:VCARD", "END:VCARD", "VERSION:")
 
 
