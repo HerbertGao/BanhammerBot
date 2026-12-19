@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from telegram import Chat, ChatMemberUpdated, Contact, InlineKeyboardMarkup, Message, Update, User
@@ -166,16 +167,35 @@ def sticker_set_name(message: Message) -> str:
 
 
 _VCARD_SCORING_MAX_LEN = 500
+_VCARD_TEL_LINE = re.compile(r"^TEL(?:;[^:]*)?:", re.IGNORECASE)
+_VCARD_ENVELOPE_PREFIXES = ("BEGIN:VCARD", "END:VCARD", "VERSION:")
 
 
-def _contact_vcard_line(vcard: object, name: str, phone_str: str) -> str:
+def _vcard_line_is_scoring_content(line: str) -> bool:
+    if _VCARD_TEL_LINE.match(line):
+        return False
+    upper = line.upper()
+    return not any(upper.startswith(prefix) for prefix in _VCARD_ENVELOPE_PREFIXES)
+
+
+def _vcard_text_without_phones(vcard: str) -> str:
+    """去掉 vCard 中的电话行与包装行，保留其余有效文本。"""
+    kept: list[str] = []
+    for raw_line in vcard.replace("\r\n", "\n").split("\n"):
+        line = raw_line.strip()
+        if not line or not _vcard_line_is_scoring_content(line):
+            continue
+        kept.append(line)
+    return " ".join(kept).strip()
+
+
+def _contact_vcard_line(vcard: object, name: str) -> str:
     if not isinstance(vcard, str):
         return ""
-    vcard_body = " ".join(vcard.split()).strip()
+    vcard_body = _vcard_text_without_phones(vcard)
     if not vcard_body:
         return ""
-    summary = f"{name} {phone_str}".strip()
-    if vcard_body in {summary, name, phone_str} and vcard_body:
+    if name and vcard_body == name:
         return ""
     if len(vcard_body) > _VCARD_SCORING_MAX_LEN:
         vcard_body = vcard_body[:_VCARD_SCORING_MAX_LEN] + "…"
@@ -183,25 +203,21 @@ def _contact_vcard_line(vcard: object, name: str, phone_str: str) -> str:
 
 
 def format_contact_share_text(contact: Optional[Contact]) -> str:
-    """从联系人名片拼出送入 clef 的正文；无有效字段时返回空串。"""
+    """从联系人名片拼出送入 clef 的正文（不含手机号）；无有效字段时返回空串。"""
     if contact is None:
         return ""
 
     first = getattr(contact, "first_name", None)
     last = getattr(contact, "last_name", None)
-    phone = getattr(contact, "phone_number", None)
     vcard = getattr(contact, "vcard", None)
 
     name = " ".join(p.strip() for p in (first, last) if isinstance(p, str) and p.strip())
-    phone_str = phone.strip() if isinstance(phone, str) else ""
 
     parts: list[str] = ["分享联系人"]
     if name:
         parts.append(f"姓名：{name}")
-    if phone_str:
-        parts.append(f"手机号：{phone_str}")
 
-    vcard_line = _contact_vcard_line(vcard, name, phone_str)
+    vcard_line = _contact_vcard_line(vcard, name)
     if vcard_line:
         parts.append(vcard_line)
 

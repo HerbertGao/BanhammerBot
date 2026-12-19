@@ -10,6 +10,7 @@ import pytest
 from telegram import User
 
 from handlers.clef_handler import (
+    _VCARD_TEL_LINE,
     build_message_state,
     format_contact_share_text,
 )
@@ -35,31 +36,41 @@ def _contact(
     )
 
 
+def _assert_no_phone_in_scoring_text(text: str, phone: str) -> None:
+    assert "手机号" not in text
+    if phone:
+        assert phone not in text
+    for line in text.splitlines():
+        assert not _VCARD_TEL_LINE.match(line.strip()), line
+
+
 class TestFormatContactShareText:
-    def test_spam_like_production_card(self):
+    def test_spam_like_production_card_name_only(self):
         text = format_contact_share_text(_contact())
         assert text.startswith("分享联系人")
         assert SPAM_NAME in text
-        assert SPAM_PHONE in text
+        _assert_no_phone_in_scoring_text(text, SPAM_PHONE)
 
-    def test_first_and_last_name(self):
+    def test_first_and_last_name_without_phone_number(self):
+        phone = "+8613800000000"
         text = format_contact_share_text(
-            _contact(first_name="张", last_name="三", phone_number="+8613800000000")
+            _contact(first_name="张", last_name="三", phone_number=phone)
         )
         assert "姓名：张 三" in text
-        assert "+8613800000000" in text
+        _assert_no_phone_in_scoring_text(text, phone)
 
-    def test_phone_only(self):
-        text = format_contact_share_text(
-            _contact(first_name=None, last_name=None, phone_number="+123")
+    def test_phone_only_skips_scoring(self):
+        assert (
+            format_contact_share_text(
+                _contact(first_name=None, last_name=None, phone_number="+123")
+            )
+            == ""
         )
-        assert "手机号：+123" in text
-        assert "姓名：" not in text
 
-    def test_name_only_without_phone(self):
+    def test_name_only_still_scored(self):
         text = format_contact_share_text(_contact(phone_number=None))
         assert SPAM_NAME in text
-        assert "手机号：" not in text
+        _assert_no_phone_in_scoring_text(text, "")
 
     def test_empty_contact_fields(self):
         assert (
@@ -75,18 +86,38 @@ class TestFormatContactShareText:
         text = format_contact_share_text(_contact(vcard=extra))
         assert "vCard：" in text
         assert "ORG:Spam Ltd" in text
+        _assert_no_phone_in_scoring_text(text, SPAM_PHONE)
 
-    def test_vcard_skipped_when_duplicates_phone_only(self):
-        text = format_contact_share_text(
-            _contact(first_name=None, last_name=None, phone_number="+1", vcard="+1")
+    def test_vcard_tel_lines_stripped(self):
+        vcard = (
+            "BEGIN:VCARD\n"
+            "FN:Spam\n"
+            "TEL;TYPE=CELL:+44123456789\n"
+            "TEL:+449999\n"
+            "ORG:Evil Corp\n"
+            "END:VCARD"
         )
-        assert "vCard" not in text
+        text = format_contact_share_text(
+            _contact(first_name=None, last_name=None, phone_number="+1", vcard=vcard)
+        )
+        _assert_no_phone_in_scoring_text(text, "+44123456789")
+        assert "ORG:Evil Corp" in text
+        assert "+44123456789" not in text
+
+    def test_vcard_only_tel_lines_skips_scoring(self):
+        vcard = "BEGIN:VCARD\nTEL;TYPE=VOICE:+123\nEND:VCARD"
+        assert (
+            format_contact_share_text(
+                _contact(first_name=None, last_name=None, phone_number="+123", vcard=vcard)
+            )
+            == ""
+        )
 
     def test_long_vcard_truncated(self):
-        long_body = "X" * 800
+        long_body = "NOTE:" + ("X" * 800)
         text = format_contact_share_text(_contact(vcard=long_body))
         assert "…" in text
-        assert len(text) < 800
+        assert len(text) < 900
 
 
 def _clef_handler(temp_db_path, score=None):
@@ -145,6 +176,8 @@ class TestCheckContactMessage:
 
         assert hit is True
         client.score_profile.assert_awaited_once()
+        message_body = client.score_profile.await_args.args[0].split("消息：", 1)[1]
+        _assert_no_phone_in_scoring_text(message_body, SPAM_PHONE)
         message.delete.assert_awaited()
         context.bot.ban_chat_member.assert_awaited()
         logs = db.get_action_logs(CHAT_ID, limit=3)
@@ -181,6 +214,18 @@ class TestCheckContactMessage:
         message.delete.assert_not_awaited()
         context.bot.ban_chat_member.assert_not_awaited()
 
+    async def test_phone_only_contact_skips_clef(self, temp_db_path):
+        _db, client, handler = _clef_handler(temp_db_path)
+        message, context = _group_message(
+            contact=_contact(first_name=None, last_name=None, phone_number="+999")
+        )
+
+        with _clef_enabled():
+            hit = await handler.check_contact_message(message, context)
+
+        assert hit is False
+        client.score_profile.assert_not_awaited()
+
     async def test_admin_contact_skipped(self, temp_db_path):
         from services.clef_client import ClefScore
 
@@ -205,6 +250,7 @@ class TestCheckContactMessage:
             await handler.check_contact_message(message, context)
 
         client.score_profile.assert_awaited_once_with(build_message_state("Member", "", body))
+        _assert_no_phone_in_scoring_text(body, SPAM_PHONE)
 
     async def test_clef_failure_fail_open(self, temp_db_path):
         db, client, handler = _clef_handler(temp_db_path, None)
