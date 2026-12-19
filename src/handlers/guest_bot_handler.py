@@ -10,6 +10,7 @@ from telegram.ext import ContextTypes
 
 from config import Config
 from handlers.clef_handler import (
+    format_contact_share_text,
     format_sticker_set_message,
     message_text_for_scoring,
     plain_message_text,
@@ -34,6 +35,8 @@ _GUEST_REPLY_CURRENT_CHAR_LIMIT = 4096
 async def guest_reply_body(message: Message, bot) -> str:
     """guest 回复可评分正文：文字/说明、按钮与链接、无字贴纸包标题等。"""
     text = plain_message_text(message)
+    if not text:
+        text = format_contact_share_text(getattr(message, "contact", None))
     if not text:
         set_name = sticker_set_name(message)
         if set_name:
