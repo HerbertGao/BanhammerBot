@@ -101,7 +101,15 @@ def _migrate_clef_scored_users(cursor: sqlite3.Cursor) -> None:
               AND (
                 message_scored_at IS NULL
                 OR join_scored_at < message_scored_at
-                OR join_scored_at > message_scored_at
+                OR (
+                  join_scored_at > message_scored_at
+                  AND NOT EXISTS (
+                    SELECT 1 FROM action_logs a
+                    WHERE a.chat_id = clef_scored_users.chat_id
+                      AND a.user_id = clef_scored_users.user_id
+                      AND a.action_type IN ('clef_message_ban', 'clef_variant_ban')
+                  )
+                )
                 OR (
                   join_scored_at = message_scored_at
                   AND EXISTS (
