@@ -97,9 +97,20 @@ def _migrate_clef_scored_users(cursor: sqlite3.Cursor) -> None:
             UPDATE clef_scored_users
             SET join_profile_scored_at = join_scored_at
             WHERE join_scored_at IS NOT NULL
+              AND join_profile_scored_at IS NULL
               AND (
                 message_scored_at IS NULL
                 OR join_scored_at < message_scored_at
+                OR join_scored_at > message_scored_at
+                OR (
+                  join_scored_at = message_scored_at
+                  AND EXISTS (
+                    SELECT 1 FROM action_logs a
+                    WHERE a.chat_id = clef_scored_users.chat_id
+                      AND a.user_id = clef_scored_users.user_id
+                      AND a.action_type = 'clef_join_ban'
+                  )
+                )
               )
             """)
 

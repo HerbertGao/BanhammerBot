@@ -258,6 +258,102 @@ class TestNewMemberWindowScoring:
 
 
 class TestClefSchemaMigration:
+    def test_join_profile_backfill_covers_join_ban_same_second(self, temp_db_path):
+        with sqlite3.connect(temp_db_path) as conn:
+            conn.execute("""
+                CREATE TABLE clef_scored_users (
+                    chat_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    join_scored_at TIMESTAMP NULL,
+                    message_scored_at TIMESTAMP NULL,
+                    message_score_count INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (chat_id, user_id)
+                )
+                """)
+            conn.execute("""
+                CREATE TABLE action_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_id INTEGER NOT NULL,
+                    action_type TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    target_content TEXT NULL,
+                    reason TEXT NULL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """)
+            conn.execute(
+                """
+                INSERT INTO clef_scored_users (
+                    chat_id, user_id, join_scored_at, message_scored_at, message_score_count
+                )
+                VALUES (?, ?, datetime('now'), datetime('now'), 1)
+                """,
+                (CHAT, USER),
+            )
+            conn.execute(
+                """
+                INSERT INTO action_logs (chat_id, action_type, user_id)
+                VALUES (?, 'clef_join_ban', ?)
+                """,
+                (CHAT, USER),
+            )
+            conn.commit()
+
+        from database.models import DatabaseManager
+
+        db = DatabaseManager(temp_db_path)
+        record = db.get_clef_scored_user(CHAT, USER)
+        assert record is not None
+        assert record.get("join_profile_scored_at") is not None
+
+    def test_join_profile_backfill_skips_message_ban_same_second(self, temp_db_path):
+        with sqlite3.connect(temp_db_path) as conn:
+            conn.execute("""
+                CREATE TABLE clef_scored_users (
+                    chat_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    join_scored_at TIMESTAMP NULL,
+                    message_scored_at TIMESTAMP NULL,
+                    message_score_count INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (chat_id, user_id)
+                )
+                """)
+            conn.execute("""
+                CREATE TABLE action_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_id INTEGER NOT NULL,
+                    action_type TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    target_content TEXT NULL,
+                    reason TEXT NULL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """)
+            conn.execute(
+                """
+                INSERT INTO clef_scored_users (
+                    chat_id, user_id, join_scored_at, message_scored_at, message_score_count
+                )
+                VALUES (?, ?, datetime('now'), datetime('now'), 1)
+                """,
+                (CHAT, USER),
+            )
+            conn.execute(
+                """
+                INSERT INTO action_logs (chat_id, action_type, user_id)
+                VALUES (?, 'clef_message_ban', ?)
+                """,
+                (CHAT, USER),
+            )
+            conn.commit()
+
+        from database.models import DatabaseManager
+
+        db = DatabaseManager(temp_db_path)
+        record = db.get_clef_scored_user(CHAT, USER)
+        assert record is not None
+        assert record.get("join_profile_scored_at") is None
+
     def test_legacy_db_gets_message_score_count(self, temp_db_path):
         with sqlite3.connect(temp_db_path) as conn:
             conn.execute("""
