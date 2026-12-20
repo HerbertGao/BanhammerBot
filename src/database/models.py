@@ -75,7 +75,7 @@ def _parse_sqlite_timestamp(value: object) -> Optional[float]:
 
 
 def _migrate_clef_scored_users(cursor: sqlite3.Cursor) -> None:
-    """向后兼容：新增 message_score_count，并为历史已评首条行初始化计数。"""
+    """向后兼容：新增 message_score_count / join_profile_scored_at 并初始化历史行。"""
     columns = {row[1] for row in cursor.execute("PRAGMA table_info(clef_scored_users)").fetchall()}
     if "message_score_count" not in columns:
         cursor.execute("""
@@ -87,6 +87,20 @@ def _migrate_clef_scored_users(cursor: sqlite3.Cursor) -> None:
             SET message_score_count = 1
             WHERE message_scored_at IS NOT NULL
               AND message_score_count = 0
+            """)
+    if "join_profile_scored_at" not in columns:
+        cursor.execute("""
+            ALTER TABLE clef_scored_users
+            ADD COLUMN join_profile_scored_at TIMESTAMP NULL
+            """)
+        cursor.execute("""
+            UPDATE clef_scored_users
+            SET join_profile_scored_at = join_scored_at
+            WHERE join_scored_at IS NOT NULL
+              AND (
+                message_scored_at IS NULL
+                OR join_scored_at < message_scored_at
+              )
             """)
 
 
@@ -178,7 +192,7 @@ class DatabaseManager:
                 cursor.execute(
                     """
                     SELECT chat_id, user_id, join_scored_at, message_scored_at,
-                           message_score_count
+                           message_score_count, join_profile_scored_at
                     FROM clef_scored_users
                     WHERE chat_id = ? AND user_id = ?
                     """,
@@ -193,13 +207,41 @@ class DatabaseManager:
                     "join_scored_at": row[2],
                     "message_scored_at": row[3],
                     "message_score_count": int(row[4] or 0),
+                    "join_profile_scored_at": row[5],
                 }
         except Exception as e:
             logger.error(f"查询 clef_scored_users 失败: {e}", exc_info=True)
             return None
 
     def mark_clef_join_scored(self, chat_id: int, user_id: int) -> bool:
-        """标记已完成入群 clef 评分。"""
+        """标记已完成入群资料 clef 评分（同时启用新成员消息窗口锚点）。"""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    INSERT INTO clef_scored_users (
+                        chat_id, user_id, join_scored_at, join_profile_scored_at
+                    )
+                    VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                        join_scored_at = COALESCE(
+                            clef_scored_users.join_scored_at, CURRENT_TIMESTAMP
+                        ),
+                        join_profile_scored_at = COALESCE(
+                            clef_scored_users.join_profile_scored_at, CURRENT_TIMESTAMP
+                        )
+                    """,
+                    (chat_id, user_id),
+                )
+                conn.commit()
+                return True
+        except Exception as e:
+            logger.error(f"标记 clef join_scored 失败: {e}", exc_info=True)
+            return False
+
+    def mark_clef_join_scored_for_rejoin_block(self, chat_id: int, user_id: int) -> bool:
+        """封禁后仅阻止入群路径复评，不写入 join_profile_scored_at。"""
         try:
             with sqlite3.connect(self.db_path) as conn:
                 cursor = conn.cursor()
@@ -217,7 +259,7 @@ class DatabaseManager:
                 conn.commit()
                 return True
         except Exception as e:
-            logger.error(f"标记 clef join_scored 失败: {e}", exc_info=True)
+            logger.error(f"标记 clef join 封禁关闭失败: {e}", exc_info=True)
             return False
 
     def mark_clef_message_scored(self, chat_id: int, user_id: int) -> bool:
@@ -278,13 +320,13 @@ class DatabaseManager:
     def is_within_clef_new_member_window(
         self, chat_id: int, user_id: int, window_hours: int, *, now: float | None = None
     ) -> bool:
-        """join_scored_at 起算 window_hours 内为 True；无 join_scored_at 或无法解析为 False。"""
+        """join_profile_scored_at 起算 window_hours 内为 True。"""
         if window_hours <= 0:
             return False
         record = self.get_clef_scored_user(chat_id, user_id)
-        if not record or not record.get("join_scored_at"):
+        if not record or not record.get("join_profile_scored_at"):
             return False
-        joined_at = _parse_sqlite_timestamp(record["join_scored_at"])
+        joined_at = _parse_sqlite_timestamp(record["join_profile_scored_at"])
         if joined_at is None:
             return False
         current = time.time() if now is None else now

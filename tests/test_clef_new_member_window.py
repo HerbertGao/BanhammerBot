@@ -47,16 +47,19 @@ def _seed_new_member(
     join_hours_ago: float = 1.0,
     score_count: int = 0,
     message_scored: bool = False,
+    with_join_profile: bool = True,
 ) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO clef_scored_users (
-                chat_id, user_id, join_scored_at, message_scored_at, message_score_count
+                chat_id, user_id, join_scored_at, join_profile_scored_at,
+                message_scored_at, message_score_count
             )
             VALUES (
                 ?, ?,
                 datetime('now', ?),
+                CASE WHEN ? THEN datetime('now', ?) ELSE NULL END,
                 CASE WHEN ? THEN datetime('now') ELSE NULL END,
                 ?
             )
@@ -64,6 +67,8 @@ def _seed_new_member(
             (
                 CHAT,
                 USER,
+                f"-{join_hours_ago} hours",
+                1 if with_join_profile else 0,
                 f"-{join_hours_ago} hours",
                 1 if message_scored else 0,
                 score_count,
@@ -172,6 +177,63 @@ class TestNewMemberWindowScoring:
             hit = await handler.check_first_message(_message("第二条"), _context())
 
         assert hit is False
+        client.score_profile.assert_not_awaited()
+        skip_log.assert_any_call(CHAT, USER, "老成员或无入群评分记录，首条已评分")
+
+    async def test_expired_window_still_scores_first_message(self, temp_db_path):
+        from database.models import DatabaseManager
+        from handlers.clef_handler import ClefHandler
+        from services.clef_client import ClefClient, ClefScore
+
+        db = DatabaseManager(db_path=temp_db_path)
+        _seed_new_member(temp_db_path, join_hours_ago=80, score_count=0, message_scored=False)
+
+        client = ClefClient(account_id="a", api_token="t", enabled=True)
+        client.score_profile = AsyncMock(return_value=ClefScore(0.1, 0.5))
+        handler = ClefHandler(db=db, client=client)
+
+        with patch("handlers.clef_handler.Config") as cfg:
+            configure_clef_config_mock(cfg)
+            cfg.CLEF_NEW_MEMBER_WINDOW_HOURS = 72
+            hit = await handler.check_first_message(_message("迟到首条"), _context())
+
+        assert hit is False
+        client.score_profile.assert_awaited_once()
+        assert db.get_clef_message_score_count(CHAT, USER) == 1
+
+    async def test_message_ban_does_not_enable_window_anchor(self, temp_db_path):
+        from database.models import DatabaseManager
+        from handlers.clef_handler import ClefHandler
+        from services.clef_client import ClefClient, ClefScore
+
+        db = DatabaseManager(db_path=temp_db_path)
+        client = ClefClient(account_id="a", api_token="t", enabled=True)
+        client.score_profile = AsyncMock(return_value=ClefScore(0.95, 2.0))
+        handler = ClefHandler(db=db, client=client)
+        message = _message("广告首条")
+        message.delete = AsyncMock()
+        context = _context()
+
+        with (
+            patch("handlers.clef_handler.Config") as cfg,
+            patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
+        ):
+            configure_clef_config_mock(cfg)
+            await handler.check_first_message(message, context)
+
+        record = db.get_clef_scored_user(CHAT, USER)
+        assert record is not None
+        assert record.get("join_scored_at")
+        assert record.get("join_profile_scored_at") is None
+
+        client.score_profile.reset_mock()
+        with (
+            patch("handlers.clef_handler.Config") as cfg,
+            patch.object(handler, "_log_message_skip") as skip_log,
+        ):
+            configure_clef_config_mock(cfg)
+            await handler.check_first_message(_message("第二条"), _context())
+
         client.score_profile.assert_not_awaited()
         skip_log.assert_any_call(CHAT, USER, "老成员或无入群评分记录，首条已评分")
 

@@ -279,7 +279,7 @@ class ClefHandler:
             ),
             action_type="clef_join_ban",
         ):
-            self._mark_both_scored(chat.id, user.id)
+            self._mark_ban_paths_closed(chat.id, user.id, from_join_profile=True)
 
     async def check_first_message(
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
@@ -338,13 +338,13 @@ class ClefHandler:
     def _message_scoring_skip_reason(self, chat_id: int, user_id: int) -> Optional[str]:
         """若本条不应再送 clef 消息评分，返回原因；否则 None。"""
         record = self.db.get_clef_scored_user(chat_id, user_id)
-        join_scored_at = record.get("join_scored_at") if record else None
+        join_profile_scored_at = record.get("join_profile_scored_at") if record else None
         message_scored_at = record.get("message_scored_at") if record else None
         score_count = int((record or {}).get("message_score_count") or 0)
         window_hours = Config.CLEF_NEW_MEMBER_WINDOW_HOURS
         max_messages = Config.CLEF_NEW_MEMBER_MAX_MESSAGES
 
-        if not join_scored_at:
+        if not join_profile_scored_at:
             if message_scored_at:
                 return "老成员或无入群评分记录，首条已评分"
             return None
@@ -355,6 +355,8 @@ class ClefHandler:
             return None
 
         if not self.db.is_within_clef_new_member_window(chat_id, user_id, window_hours):
+            if not message_scored_at:
+                return None
             return f"超出新成员评分窗口期({window_hours}h)"
 
         if max_messages > 0 and score_count >= max_messages:
@@ -554,8 +556,16 @@ class ClefHandler:
         return banned
 
     def _mark_both_scored(self, chat_id: int, user_id: int) -> None:
-        """封禁已经做出，两条路径都不再打分。"""
-        self.db.mark_clef_join_scored(chat_id, user_id)
+        """封禁已经做出，两条路径都不再打分（仅消息/变体封禁，不启用新成员窗口锚点）。"""
+        self._mark_ban_paths_closed(chat_id, user_id, from_join_profile=False)
+
+    def _mark_ban_paths_closed(
+        self, chat_id: int, user_id: int, *, from_join_profile: bool
+    ) -> None:
+        if from_join_profile:
+            self.db.mark_clef_join_scored(chat_id, user_id)
+        else:
+            self.db.mark_clef_join_scored_for_rejoin_block(chat_id, user_id)
         self.db.mark_clef_message_scored(chat_id, user_id)
 
     async def _ban_user(

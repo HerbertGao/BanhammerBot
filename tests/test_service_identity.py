@@ -119,15 +119,9 @@ class TestClefWithoutBlacklist:
 
     async def test_real_user_ad_bans_without_db_blacklist(self, temp_db_path):
         from helpers import configure_clef_config_mock
+        from services.clef_client import ClefScore
 
-        from database.models import DatabaseManager
-        from handlers.clef_handler import ClefHandler
-        from services.clef_client import ClefClient, ClefScore
-
-        client = ClefClient(account_id="a", api_token="t", enabled=True)
-        client.score_profile = AsyncMock(side_effect=[ClefScore(0.80, 2.0), ClefScore(0.10, 0.5)])
-        db = DatabaseManager(temp_db_path)
-        clef = ClefHandler(db=db, client=client)
+        db, clef, client = _clef_handler(temp_db_path, ClefScore(0.80, 2.0))
         context = _context()
         first = _message(user_id=REAL_USER_ID, text=AD_TEXT)
 
@@ -138,16 +132,14 @@ class TestClefWithoutBlacklist:
             configure_clef_config_mock(cfg)
             assert await clef.check_first_message(first, context) is True
 
+        client.score_profile.assert_awaited()
         context.bot.ban_chat_member.assert_awaited()
         assert db.has_clef_message_scored(GROUP_ID, REAL_USER_ID) is True
         second = _message(user_id=REAL_USER_ID, text="第二条")
-        with (
-            patch("handlers.clef_handler.Config") as cfg,
-            patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.8),
-        ):
+        with patch("handlers.clef_handler.Config") as cfg:
             configure_clef_config_mock(cfg)
             assert await clef.check_first_message(second, context) is False
-        assert client.score_profile.await_count == 2
+        client.score_profile.assert_awaited_once()
 
     async def test_ban_user_refuses_service_identity(self, temp_db_path):
         from services.clef_client import ClefScore
