@@ -119,6 +119,7 @@ class TestClefWithoutBlacklist:
 
     async def test_real_user_ad_bans_without_db_blacklist(self, temp_db_path):
         from helpers import configure_clef_config_mock
+
         from services.clef_client import ClefScore
 
         db, clef, client = _clef_handler(temp_db_path, ClefScore(0.80, 2.0))
