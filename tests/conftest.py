@@ -5,8 +5,10 @@ from pathlib import Path
 
 import pytest
 
-# 添加 src 到 Python 路径
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+# 添加 src 与 tests 到 Python 路径
+_tests_dir = Path(__file__).parent
+sys.path.insert(0, str(_tests_dir.parent / "src"))
+sys.path.insert(0, str(_tests_dir))
 
 
 @pytest.fixture

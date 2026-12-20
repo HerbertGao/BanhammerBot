@@ -157,6 +157,10 @@ class Config:
     _clef_threshold = _parse_float_env("CLEF_AUTO_KICK_THRESHOLD", 0.80)
     CLEF_AUTO_KICK_THRESHOLD = _clef_threshold if 0.0 < _clef_threshold <= 1.0 else 0.80
     CLEF_TIMEOUT = _parse_float_env("CLEF_TIMEOUT", 15.0)
+    # 新成员入群后窗口期内逐条消息 clef（需有 join_scored_at）。0 表示仅评首条（与旧行为一致）。
+    CLEF_NEW_MEMBER_WINDOW_HOURS = _parse_int_env("CLEF_NEW_MEMBER_WINDOW_HOURS", 72, 0, 8760)
+    # 窗口内单用户最多评分条数（含首条）。0 表示窗口内不设条数上限。
+    CLEF_NEW_MEMBER_MAX_MESSAGES = _parse_int_env("CLEF_NEW_MEMBER_MAX_MESSAGES", 10, 0, 1000)
 
     # 慢变体复评。默认关闭。下面的数字是未实测的保守假设，需影子流量再调。
     # 次数、相似度和间隔只决定要不要再问模型，不能直接删除或封禁。

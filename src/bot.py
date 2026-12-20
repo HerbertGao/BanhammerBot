@@ -248,6 +248,14 @@ class BanhammerBot:
 
         if getattr(Config, "LOG_LEVEL", "").upper() == "DEBUG":
             msg_info = {
+                "chat_id": message.chat.id if message.chat else None,
+                "user_id": (
+                    sender_for_log.id
+                    if (sender_for_log := ordinary_user(message)) is not None
+                    else (
+                        bot_sender.id if bot_sender is not None and not bot_sender.is_bot else None
+                    )
+                ),
                 "has_text": bool(message.text),
                 "has_sticker": bool(message.sticker),
                 "has_animation": bool(message.animation),
