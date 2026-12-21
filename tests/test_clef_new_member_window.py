@@ -448,6 +448,7 @@ class TestBotMessageDebugLog:
                 patch.object(bot, "clef_handler") as clef_mock,
                 patch.object(bot, "_is_admin_or_creator", AsyncMock(return_value=False)),
             ):
+                clef_mock.check_contact_message = AsyncMock(return_value=False)
                 clef_mock.check_first_message = AsyncMock(return_value=False)
                 await bot._handle_message(update, MagicMock())
 
