@@ -271,6 +271,9 @@ class BanhammerBot:
         else:
             logger.debug("消息没有普通用户身份，继续 clef 检测")
 
+        if self.clef_handler and await self.clef_handler.check_contact_message(message, context):
+            return
+
         if self.clef_handler and await self.clef_handler.check_first_message(message, context):
             return
 

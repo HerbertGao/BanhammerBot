@@ -2,14 +2,16 @@
 
 首条消息包括文本/说明，以及能读到的 inline 按钮文案与转发来源名称。
 没有文字、只有贴纸且带 set_name 时，用贴纸包标题（可附带 set_name）当作正文，
-不识别贴纸画面。
+不识别贴纸画面。群内分享的联系人名片（message.contact）单独评分，不限是否已首条评分；
+未命中时不消耗首条评分资格。
 """
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
-from telegram import Chat, ChatMemberUpdated, InlineKeyboardMarkup, Message, Update, User
+from telegram import Chat, ChatMemberUpdated, Contact, InlineKeyboardMarkup, Message, Update, User
 from telegram.constants import ChatMemberStatus, MessageOriginType
 from telegram.ext import ContextTypes
 
@@ -164,6 +166,66 @@ def sticker_set_name(message: Message) -> str:
     return name.strip()
 
 
+_VCARD_SCORING_MAX_LEN = 500
+_VCARD_TEL_LINE = re.compile(r"^(?:[A-Za-z0-9-]+\.)?TEL(?:;[^:]*)?:", re.IGNORECASE)
+_VCARD_ENVELOPE_PREFIXES = ("BEGIN:VCARD", "END:VCARD", "VERSION:")
+
+
+def _vcard_line_is_scoring_content(line: str) -> bool:
+    if _VCARD_TEL_LINE.match(line):
+        return False
+    upper = line.upper()
+    return not any(upper.startswith(prefix) for prefix in _VCARD_ENVELOPE_PREFIXES)
+
+
+def _vcard_text_without_phones(vcard: str) -> str:
+    """去掉 vCard 中的电话行与包装行，保留其余有效文本。"""
+    kept: list[str] = []
+    for raw_line in vcard.replace("\r\n", "\n").split("\n"):
+        line = raw_line.strip()
+        if not line or not _vcard_line_is_scoring_content(line):
+            continue
+        kept.append(line)
+    return " ".join(kept).strip()
+
+
+def _contact_vcard_line(vcard: object, name: str) -> str:
+    if not isinstance(vcard, str):
+        return ""
+    vcard_body = _vcard_text_without_phones(vcard)
+    if not vcard_body:
+        return ""
+    if name and vcard_body == name:
+        return ""
+    if len(vcard_body) > _VCARD_SCORING_MAX_LEN:
+        vcard_body = vcard_body[:_VCARD_SCORING_MAX_LEN] + "…"
+    return f"vCard：{vcard_body}"
+
+
+def format_contact_share_text(contact: Optional[Contact]) -> str:
+    """从联系人名片拼出送入 clef 的正文（不含手机号）；无有效字段时返回空串。"""
+    if contact is None:
+        return ""
+
+    first = getattr(contact, "first_name", None)
+    last = getattr(contact, "last_name", None)
+    vcard = getattr(contact, "vcard", None)
+
+    name = " ".join(p.strip() for p in (first, last) if isinstance(p, str) and p.strip())
+
+    parts: list[str] = ["分享联系人"]
+    if name:
+        parts.append(f"姓名：{name}")
+
+    vcard_line = _contact_vcard_line(vcard, name)
+    if vcard_line:
+        parts.append(vcard_line)
+
+    if len(parts) == 1:
+        return ""
+    return "\n".join(parts)
+
+
 def format_sticker_set_message(title: str, set_name: str = "") -> str:
     """把贴纸包标题当作消息正文，标题里还没有 set_name 时附在后面。
 
@@ -280,6 +342,76 @@ class ClefHandler:
             action_type="clef_join_ban",
         ):
             self._mark_ban_paths_closed(chat.id, user.id, from_join_profile=True)
+
+    async def check_contact_message(
+        self, message: Message, context: ContextTypes.DEFAULT_TYPE
+    ) -> bool:
+        """评分群内分享的联系人名片；已首条评分成员也会检测。
+
+        未命中或 clef 失败时不写入 message_scored_at。命中则删消息并本群封禁。
+
+        Returns:
+            True 表示已封禁，调用方应停止后续逻辑。
+        """
+        if not self.enabled:
+            return False
+        if message is None or getattr(message, "chat", None) is None:
+            return False
+
+        contact = getattr(message, "contact", None)
+        if contact is None:
+            return False
+
+        user = ordinary_user(message)
+        if user is None or user.is_bot:
+            return False
+
+        chat = message.chat
+        if await self._is_admin(chat.id, user.id, context):
+            return False
+
+        body = format_contact_share_text(contact)
+        if not body:
+            return False
+
+        text = message_text_for_scoring(message, body)
+        nickname = display_name(user)
+        bio = await self._fetch_bio(user.id, context)
+        state = build_message_state(nickname, bio, text.strip())
+
+        score = await self.client.score_profile(state)
+        if score is None:
+            return False
+
+        logger.info(
+            f"[CLEF_CONTACT] chat={chat.id} user={user.id} "
+            f"is_ad={score.is_ad:.4f} risk={score.risk_score:.4f}"
+        )
+
+        if not score.should_auto_kick():
+            return False
+
+        try:
+            await message.delete()
+            logger.info(f"clef: 已删除联系人名片消息 message_id={message.message_id}")
+        except Exception as e:
+            logger.error(f"clef: 删除联系人名片失败: {e}", exc_info=True)
+
+        banned = await self._ban_user(
+            context=context,
+            chat=chat,
+            user=user,
+            score=score,
+            content=text[:200],
+            reason=(
+                f"clef-flash 联系人名片检测命中 "
+                f"(is_ad={score.is_ad:.3f}, risk={score.risk_score:.2f})"
+            ),
+            action_type="clef_contact_ban",
+        )
+        if banned:
+            self._mark_both_scored(chat.id, user.id)
+        return banned
 
     async def check_first_message(
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
