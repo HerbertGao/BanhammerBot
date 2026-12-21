@@ -20,6 +20,12 @@ class TestDatabaseManager:
         assert self.db.mark_clef_message_scored(sample_chat_id, sample_user_id) is True
         assert self.db.has_clef_message_scored(sample_chat_id, sample_user_id) is True
 
+    def test_record_clef_message_score_success_increments(self, sample_chat_id, sample_user_id):
+        assert self.db.record_clef_message_score_success(sample_chat_id, sample_user_id)
+        assert self.db.get_clef_message_score_count(sample_chat_id, sample_user_id) == 1
+        assert self.db.record_clef_message_score_success(sample_chat_id, sample_user_id)
+        assert self.db.get_clef_message_score_count(sample_chat_id, sample_user_id) == 2
+
     def test_ban_and_action_log(self, sample_chat_id, sample_user_id):
         ban_id = self.db.add_ban_record(
             chat_id=sample_chat_id,

@@ -279,7 +279,7 @@ class ClefHandler:
             ),
             action_type="clef_join_ban",
         ):
-            self._mark_both_scored(chat.id, user.id)
+            self._mark_ban_paths_closed(chat.id, user.id, from_join_profile=True)
 
     async def check_first_message(
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
@@ -327,21 +327,69 @@ class ClefHandler:
         except Exception as exc:
             logger.error(f"clef variant: 记录首条骨架失败: {type(exc).__name__}")
 
+    def _log_message_skip(
+        self,
+        chat_id: int | None,
+        user_id: int | None,
+        reason: str,
+    ) -> None:
+        logger.debug(f"clef: 跳过消息评分 chat_id={chat_id} user_id={user_id} reason={reason}")
+
+    def _message_scoring_skip_reason(self, chat_id: int, user_id: int) -> Optional[str]:
+        """若本条不应再送 clef 消息评分，返回原因；否则 None。"""
+        record = self.db.get_clef_scored_user(chat_id, user_id)
+        join_profile_scored_at = record.get("join_profile_scored_at") if record else None
+        message_scored_at = record.get("message_scored_at") if record else None
+        score_count = int((record or {}).get("message_score_count") or 0)
+        window_hours = Config.CLEF_NEW_MEMBER_WINDOW_HOURS
+        max_messages = Config.CLEF_NEW_MEMBER_MAX_MESSAGES
+
+        if not join_profile_scored_at:
+            if message_scored_at:
+                return "老成员或无入群评分记录，首条已评分"
+            return None
+
+        if window_hours == 0:
+            if message_scored_at:
+                return "CLEF_NEW_MEMBER_WINDOW_HOURS=0，仅评首条且已评分"
+            return None
+
+        if not self.db.is_within_clef_new_member_window(chat_id, user_id, window_hours):
+            if not message_scored_at:
+                return None
+            return f"超出新成员评分窗口期({window_hours}h)"
+
+        if max_messages > 0 and score_count >= max_messages:
+            return f"已达新成员窗口内最大评分次数({max_messages})"
+
+        return None
+
     async def _review_scored_variant(
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
     ) -> bool:
         """已评过首条的用户，证据够时只复评当前这条。"""
+        chat_id = getattr(getattr(message, "chat", None), "id", None)
+        sender = ordinary_user(message) if message is not None else None
+        user_id = sender.id if sender is not None else None
+
         if message is None or getattr(message, "chat", None) is None:
             return False
         if self.variant.mode_for(message.chat.id) == "off":
+            self._log_message_skip(chat_id, user_id, "变体复评未开启(CLEF_VARIANT_MODE=off)")
             return False
         subject = self._first_message_subject(message)
         if subject is None:
+            self._log_message_skip(chat_id, user_id, "变体路径无可评分用户或正文")
             return False
         user, chat, text = subject
-        if not text or not self.db.has_clef_message_scored(chat.id, user.id):
+        if not text:
+            self._log_message_skip(chat.id, user.id, "变体路径消息无文本")
+            return False
+        if not self.db.has_clef_message_scored(chat.id, user.id):
+            self._log_message_skip(chat.id, user.id, "变体路径首条尚未完成评分")
             return False
         if await self._is_admin(chat.id, user.id, context):
+            self._log_message_skip(chat.id, user.id, "变体路径跳过管理员")
             return False
 
         async def _bio() -> str:
@@ -356,8 +404,14 @@ class ClefHandler:
             bio_provider=_bio,
         )
         if decision.action != "ban" or decision.is_ad is None:
+            self._log_message_skip(chat.id, user.id, "变体复评未达封禁决策")
             return False
         if decision.is_ad < self.variant.threshold():
+            self._log_message_skip(
+                chat.id,
+                user.id,
+                f"变体复评 is_ad 低于阈值({decision.is_ad:.4f})",
+            )
             return False
         return await self._ban_variant_message(
             message, context, user, chat, decision.is_ad, decision.risk or 0.0
@@ -385,20 +439,30 @@ class ClefHandler:
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
     ) -> Optional[tuple[User, Chat, str]]:
         """解析出要评分的正文。跳过时返回 None，且不标记已评分。"""
+        chat_id = getattr(getattr(message, "chat", None), "id", None)
+        sender = ordinary_user(message) if message is not None else None
+        user_id = sender.id if sender is not None else None
+
         subject = self._first_message_subject(message)
         if subject is None:
+            reason = "clef 未启用" if not self.enabled else "无可评分正文或非普通用户"
+            self._log_message_skip(chat_id, user_id, reason)
             return None
         user, chat, text = subject
 
         if await self._is_admin(chat.id, user.id, context):
+            self._log_message_skip(chat.id, user.id, "管理员消息")
             return None
-        if self.db.has_clef_message_scored(chat.id, user.id):
+        skip = self._message_scoring_skip_reason(chat.id, user.id)
+        if skip:
+            self._log_message_skip(chat.id, user.id, skip)
             return None
         if text:
             return user, chat, message_text_for_scoring(message, text)
 
         text = await self._sticker_message_text(message, context)
         if not text:
+            self._log_message_skip(chat.id, user.id, "贴纸无可用包标题")
             return None
         return user, chat, message_text_for_scoring(message, text)
 
@@ -428,6 +492,7 @@ class ClefHandler:
 
         score = await self.client.score_profile(state)
         if score is None:
+            self._log_message_skip(chat.id, user.id, "clef API 失败或超时(fail-open)")
             return False
 
         logger.info(
@@ -436,7 +501,7 @@ class ClefHandler:
         )
 
         if not score.should_auto_kick():
-            self.db.mark_clef_message_scored(chat.id, user.id)
+            self.db.record_clef_message_score_success(chat.id, user.id)
             return False
 
         try:
@@ -458,6 +523,7 @@ class ClefHandler:
             action_type="clef_message_ban",
         )
         if banned:
+            self.db.record_clef_message_score_success(chat.id, user.id)
             self._mark_both_scored(chat.id, user.id)
         return banned
 
@@ -490,8 +556,16 @@ class ClefHandler:
         return banned
 
     def _mark_both_scored(self, chat_id: int, user_id: int) -> None:
-        """封禁已经做出，两条路径都不再打分。"""
-        self.db.mark_clef_join_scored(chat_id, user_id)
+        """封禁已经做出，两条路径都不再打分（仅消息/变体封禁，不启用新成员窗口锚点）。"""
+        self._mark_ban_paths_closed(chat_id, user_id, from_join_profile=False)
+
+    def _mark_ban_paths_closed(
+        self, chat_id: int, user_id: int, *, from_join_profile: bool
+    ) -> None:
+        if from_join_profile:
+            self.db.mark_clef_join_scored(chat_id, user_id)
+        else:
+            self.db.mark_clef_join_scored_for_rejoin_block(chat_id, user_id)
         self.db.mark_clef_message_scored(chat_id, user_id)
 
     async def _ban_user(

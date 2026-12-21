@@ -55,6 +55,8 @@ CLOUDFLARE_ACCOUNT_ID=
 CLOUDFLARE_AI_TOKEN=
 CLEF_AUTO_KICK_THRESHOLD=0.80
 CLEF_TIMEOUT=15
+# CLEF_NEW_MEMBER_WINDOW_HOURS=72
+# CLEF_NEW_MEMBER_MAX_MESSAGES=10
 
 # 慢变体复评：off | shadow | enforce（默认 off）
 # CLEF_VARIANT_MODE=off
@@ -77,6 +79,7 @@ Docker 部署见 [DOCKER.md](DOCKER.md)。
 
 ## clef 行为说明（摘要）
 
+- **新成员窗口**：仅当完成**入群资料** clef 后写入 `join_profile_scored_at` 的用户，在 `CLEF_NEW_MEMBER_WINDOW_HOURS`（默认 72）内每条可评分消息都会送 clef，直至 `CLEF_NEW_MEMBER_MAX_MESSAGES`（默认 10，含首条；设为 `0` 表示窗口内不限条数）。窗口已过期但首条消息尚未评分时仍会评首条。无 `join_profile_scored_at` 的老成员仍只评首条。`CLEF_NEW_MEMBER_WINDOW_HOURS=0` 时退回仅评首条。
 - 贴纸包标题按 `set_name` 进程内缓存（TTL + LRU）。
 - 变体复评不替代首条路径，不降低 0.80；`risk` 不参与封禁判定。摘录与骨架仅短期存库，不进普通日志。
 - **解封后再入群**：若 `clef_scored_users` 中仍有 `join_scored_at` / `message_scored_at`，不会再次跑入群/首条 clef，且无 user 黑名单兜底——需在 Telegram 侧管理封禁与成员资格。
