@@ -55,7 +55,7 @@ CLOUDFLARE_ACCOUNT_ID=
 CLOUDFLARE_AI_TOKEN=
 CLEF_AUTO_KICK_THRESHOLD=0.80
 CLEF_TIMEOUT=15
-# clef F2 群主题：评分时从各群实时标题与简介推导；看不出主题时不启用 F2（保持 v4.2）。
+# clef F2 群主题：评分时仅从各群当前标题推导；看不出主题时不启用 F2（保持 v4.2）。
 # CLEF_NEW_MEMBER_WINDOW_HOURS=72
 # CLEF_NEW_MEMBER_MAX_MESSAGES=10
 

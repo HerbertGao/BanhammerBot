@@ -1,4 +1,4 @@
-"""从 Telegram 群标题与简介推导 clef「群主题」（F2 用）。
+"""从 Telegram 群标题推导 clef「群主题」（F2 用）。
 
 看不出主题时返回 None，调用方应保持 v4.2，不写「群主题」行、不启用 F2 提示词。
 """
@@ -16,20 +16,11 @@ _TITLE_EMOJI_PREFIX = re.compile(
 )
 _TITLE_SUFFIX = re.compile(r"\s*(Group|GROUP|group|Comment|COMMENT|comment)\s*$")
 
-_META_DESC_LINE = re.compile(r"^(开发者|developer)\s*[：:]", re.IGNORECASE)
 _MENTION_ONLY = re.compile(r"^[@\s\d:：]+$")
 
 
 def _cjk_count(text: str) -> int:
     return sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
-
-
-def _segment_has_topic_signal(text: str) -> bool:
-    """片段是否像可读主题线索（汉字或英文/数字名称）。"""
-    if _cjk_count(text) >= 2:
-        return True
-    alnum = sum(1 for ch in text if ch.isalnum())
-    return alnum >= 3
 
 
 def _one_line(text: str) -> str:
@@ -63,116 +54,17 @@ def _title_looks_like_social_chat_name(raw_title: str, cleaned_title: str) -> bo
     return False
 
 
-def _topic_from_title(title: str) -> Optional[str]:
-    cleaned = _clean_chat_title(title)
-    if not cleaned or _title_looks_like_social_chat_name(title, cleaned):
+def derive_group_topic(title: str | None) -> Optional[str]:
+    """仅从群标题推导群主题一行；无法判断时返回 None。"""
+    cleaned = _clean_chat_title(title or "")
+    if not cleaned or _title_looks_like_social_chat_name(title or "", cleaned):
         return None
     # 极短且无汉字主题线索时不采用标题
     if _cjk_count(cleaned) < 2 and len(cleaned) < 4:
         return None
+    if cleaned in {"（未设置）", "未设置"}:
+        return None
     return cleaned
-
-
-def _split_description_segments(description: str) -> list[str]:
-    """按全角分隔符与换行切段，不按 ASCII `/` 切（避免拆开 URL）。"""
-    if not description:
-        return []
-    parts = re.split(r"[／\n]+", description)
-    return [_one_line(p) for p in parts if _one_line(p)]
-
-
-def _merge_topic_part(parts: list[str], item: str) -> None:
-    """去重：保留更长片段，避免短拉丁标签误吞后续主题句。"""
-    if not item or item in parts:
-        return
-    parts[:] = [p for p in parts if not (p != item and p in item)]
-    if any(item in p and item != p for p in parts):
-        return
-    parts.append(item)
-
-
-def _normalize_description_segment_body(seg: str) -> str:
-    seg = re.sub(r"@[\w]+", "", seg).strip()
-    seg = re.sub(r"[：:]\s*$", "", seg).strip()
-    if not seg or _MENTION_ONLY.match(seg):
-        return ""
-    if not _segment_has_topic_signal(seg):
-        return ""
-    return seg
-
-
-def _normalize_description_segment(segment: str) -> str:
-    """去掉纯开发者行与纯 @ 段；其余简介原文保留进入群主题。"""
-    seg = _one_line(segment)
-    if not seg:
-        return ""
-    if _META_DESC_LINE.match(seg):
-        remainder = re.sub(r"^(开发者|developer)\s*[：:]\s*", "", seg, flags=re.IGNORECASE).strip()
-        if not remainder:
-            return ""
-        # 无分隔符时视为纯开发者署名（@ 或人名），不作为群主题
-        if not re.search(r"[／/]", remainder):
-            return ""
-        pieces = [_one_line(p) for p in re.split(r"[／/]+", remainder) if _one_line(p)]
-        collected = [_normalize_description_segment_body(p) for p in pieces]
-        collected = [c for c in collected if c]
-        if not collected:
-            return ""
-        return "；".join(collected)
-    return _normalize_description_segment_body(seg)
-
-
-def _topic_parts_from_description(description: str) -> list[str]:
-    parts: list[str] = []
-    for raw in _split_description_segments(description):
-        normalized = _normalize_description_segment(raw)
-        if not normalized:
-            continue
-        _merge_topic_part(parts, normalized)
-    return parts
-
-
-def derive_group_topic(
-    title: str | None,
-    description: str | None,
-    *,
-    title_only_fallback: bool = False,
-) -> Optional[str]:
-    """从群标题与简介拼出群主题一行；无法判断时返回 None。
-
-    title_only_fallback 仅在 getChat 失败时为 True，允许仅凭标题推导。
-    成功读到简介但无主题片段时，不因标题单独启用 F2。
-    """
-    title_topic = _topic_from_title(title or "")
-    desc_parts = _topic_parts_from_description(description or "")
-
-    if not desc_parts:
-        if title_only_fallback and title_topic:
-            return title_topic
-        return None
-
-    combined: list[str] = []
-    if title_topic:
-        combined.append(title_topic)
-    for part in desc_parts:
-        if title_topic and part == title_topic:
-            continue
-        if title_topic and title_topic in part:
-            if title_topic in combined:
-                combined.remove(title_topic)
-            _merge_topic_part(combined, part)
-            continue
-        if title_topic and part in title_topic:
-            continue
-        _merge_topic_part(combined, part)
-
-    if not combined:
-        return None
-
-    line = "；".join(combined)
-    if line in {"（未设置）", "未设置"}:
-        return None
-    return line
 
 
 # --- 短时缓存（按 chat_id；群标题变化时立即失效）---

@@ -334,7 +334,7 @@ class ClefHandler:
 
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        topic = await self._resolve_group_topic_for_scoring(chat, context)
+        topic = self._resolve_group_topic_for_scoring(chat)
         state = build_join_state(nickname, bio, group_topic=topic)
         questions = build_questions(use_group_topic=topic is not None)
 
@@ -407,7 +407,7 @@ class ClefHandler:
         text = message_text_for_scoring(message, body)
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        topic = await self._resolve_group_topic_for_scoring(chat, context)
+        topic = self._resolve_group_topic_for_scoring(chat)
         state = build_message_state(nickname, bio, text.strip(), group_topic=topic)
         questions = build_questions(use_group_topic=topic is not None)
 
@@ -652,7 +652,7 @@ class ClefHandler:
         """评分并按现有首条规则处理：未命中只标记消息已评分，命中则删消息并封禁。"""
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        topic = await self._resolve_group_topic_for_scoring(chat, context)
+        topic = self._resolve_group_topic_for_scoring(chat)
         state = build_message_state(nickname, bio, text.strip(), group_topic=topic)
         questions = build_questions(use_group_topic=topic is not None)
 
@@ -774,26 +774,13 @@ class ClefHandler:
         )
         return True
 
-    async def _resolve_group_topic_for_scoring(
-        self, chat: Chat, context: ContextTypes.DEFAULT_TYPE
-    ) -> Optional[str]:
-        """从群标题与简介推导 F2 群主题；失败或看不出主题时 None（保持 v4.2）。"""
+    def _resolve_group_topic_for_scoring(self, chat: Chat) -> Optional[str]:
+        """仅从群标题推导 F2 群主题；看不出主题时 None（保持 v4.2）。不调用 getChat。"""
         title = (getattr(chat, "title", None) or "").strip()
         hit, cached = read_cached_group_topic(chat.id, title)
         if hit:
             return cached
-
-        description = ""
-        try:
-            full_chat = await context.bot.get_chat(chat.id)
-            if not title:
-                title = (getattr(full_chat, "title", None) or "").strip()
-            description = (getattr(full_chat, "description", None) or "").strip()
-        except Exception as exc:
-            logger.debug(f"clef: 无法 getChat 群简介 chat={chat.id}: {exc}")
-            return derive_group_topic(title, "", title_only_fallback=True)
-
-        topic = derive_group_topic(title, description, title_only_fallback=False)
+        topic = derive_group_topic(title)
         put_cached_group_topic(chat.id, title, topic)
         return topic
 
