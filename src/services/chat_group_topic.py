@@ -91,13 +91,7 @@ def _merge_topic_part(parts: list[str], item: str) -> None:
     parts.append(item)
 
 
-def _normalize_description_segment(segment: str) -> str:
-    """去掉开发者行与纯 @ 段；其余简介原文保留进入群主题。"""
-    seg = _one_line(segment)
-    if not seg:
-        return ""
-    if _META_DESC_LINE.match(seg):
-        return ""
+def _normalize_description_segment_body(seg: str) -> str:
     seg = re.sub(r"@[\w]+", "", seg).strip()
     seg = re.sub(r"[：:]\s*$", "", seg).strip()
     if not seg or _MENTION_ONLY.match(seg):
@@ -105,6 +99,24 @@ def _normalize_description_segment(segment: str) -> str:
     if not _segment_has_topic_signal(seg):
         return ""
     return seg
+
+
+def _normalize_description_segment(segment: str) -> str:
+    """去掉纯开发者行与纯 @ 段；其余简介原文保留进入群主题。"""
+    seg = _one_line(segment)
+    if not seg:
+        return ""
+    if _META_DESC_LINE.match(seg):
+        remainder = re.sub(r"^(开发者|developer)\s*[：:]\s*", "", seg, flags=re.IGNORECASE).strip()
+        if not remainder:
+            return ""
+        pieces = [_one_line(p) for p in re.split(r"[／/]+", remainder) if _one_line(p)]
+        collected = [_normalize_description_segment_body(p) for p in pieces]
+        collected = [c for c in collected if c]
+        if not collected:
+            return ""
+        return "；".join(collected)
+    return _normalize_description_segment_body(seg)
 
 
 def _topic_parts_from_description(description: str) -> list[str]:

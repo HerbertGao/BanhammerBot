@@ -72,6 +72,12 @@ class TestDeriveGroupTopic:
         assert "反垃圾" in topic
         assert "自动删除" in topic
 
+    def test_developer_slash_topic_segment_keeps_topic(self):
+        desc = "开发者: @dev_user/某主题讨论区"
+        topic = derive_group_topic("群名 Group", desc)
+        assert topic is not None
+        assert "某主题讨论区" in topic
+
     def test_substring_dedup_keeps_longer_description_part(self):
         desc = "App／Apple 用户交流群"
         topic = derive_group_topic("某主题群 Group", desc)
