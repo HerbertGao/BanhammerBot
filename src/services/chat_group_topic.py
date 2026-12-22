@@ -24,6 +24,14 @@ def _cjk_count(text: str) -> int:
     return sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
 
 
+def _segment_has_topic_signal(text: str) -> bool:
+    """片段是否像可读主题线索（汉字或英文/数字名称）。"""
+    if _cjk_count(text) >= 2:
+        return True
+    alnum = sum(1 for ch in text if ch.isalnum())
+    return alnum >= 3
+
+
 def _one_line(text: str) -> str:
     return " ".join((text or "").split()).strip()
 
@@ -83,7 +91,7 @@ def _normalize_description_segment(segment: str) -> str:
     seg = re.sub(r"[：:]\s*$", "", seg).strip()
     if not seg or _MENTION_ONLY.match(seg):
         return ""
-    if _cjk_count(seg) < 2:
+    if not _segment_has_topic_signal(seg):
         return ""
     return seg
 

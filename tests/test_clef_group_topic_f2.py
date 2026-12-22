@@ -72,6 +72,13 @@ class TestDeriveGroupTopic:
         assert "反垃圾" in topic
         assert "自动删除" in topic
 
+    def test_english_topic_segment_kept_with_boilerplate(self):
+        desc = f"{_ANTI_SPAM}／ExamPrep Community"
+        topic = derive_group_topic(_COMMENT_TITLE, desc)
+        assert topic is not None
+        assert "ExamPrep" in topic
+        assert "反垃圾" in topic
+
     def test_multiline_description_segments_joined_in_topic(self):
         desc = "\n".join(
             [
