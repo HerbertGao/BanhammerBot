@@ -15,8 +15,13 @@ from telegram import Chat, ChatMemberUpdated, Contact, InlineKeyboardMarkup, Mes
 from telegram.constants import ChatMemberStatus, MessageOriginType
 from telegram.ext import ContextTypes
 
-from config import Config, get_clef_group_topic
+from config import Config
 from database.models import DatabaseManager
+from services.chat_group_topic import (
+    derive_group_topic,
+    put_cached_group_topic,
+    read_cached_group_topic,
+)
 from services.clef_client import ClefClient, ClefScore, clef_client
 from services.clef_prompt import build_questions
 from services.sticker_set_cache import lookup_sticker_set_title
@@ -329,7 +334,7 @@ class ClefHandler:
 
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        topic = get_clef_group_topic(chat.id)
+        topic = await self._resolve_group_topic_for_scoring(chat, context)
         state = build_join_state(nickname, bio, group_topic=topic)
         questions = build_questions(use_group_topic=topic is not None)
 
@@ -402,7 +407,7 @@ class ClefHandler:
         text = message_text_for_scoring(message, body)
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        topic = get_clef_group_topic(chat.id)
+        topic = await self._resolve_group_topic_for_scoring(chat, context)
         state = build_message_state(nickname, bio, text.strip(), group_topic=topic)
         questions = build_questions(use_group_topic=topic is not None)
 
@@ -647,7 +652,7 @@ class ClefHandler:
         """评分并按现有首条规则处理：未命中只标记消息已评分，命中则删消息并封禁。"""
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        topic = get_clef_group_topic(chat.id)
+        topic = await self._resolve_group_topic_for_scoring(chat, context)
         state = build_message_state(nickname, bio, text.strip(), group_topic=topic)
         questions = build_questions(use_group_topic=topic is not None)
 
@@ -768,6 +773,31 @@ class ClefHandler:
             f"is_ad={score.is_ad:.4f} risk={score.risk_score:.4f}"
         )
         return True
+
+    async def _resolve_group_topic_for_scoring(
+        self, chat: Chat, context: ContextTypes.DEFAULT_TYPE
+    ) -> Optional[str]:
+        """从群标题与简介推导 F2 群主题；失败或看不出主题时 None（保持 v4.2）。"""
+        title = (getattr(chat, "title", None) or "").strip()
+        hit, cached = read_cached_group_topic(chat.id, title)
+        if hit:
+            return cached
+
+        description = ""
+        try:
+            full_chat = await context.bot.get_chat(chat.id)
+            if not title:
+                title = (getattr(full_chat, "title", None) or "").strip()
+            description = (getattr(full_chat, "description", None) or "").strip()
+        except Exception as exc:
+            logger.debug(f"clef: 无法 getChat 群简介 chat={chat.id}: {exc}")
+            topic = derive_group_topic(title, "")
+            put_cached_group_topic(chat.id, title, topic)
+            return topic
+
+        topic = derive_group_topic(title, description)
+        put_cached_group_topic(chat.id, title, topic)
+        return topic
 
     async def _fetch_bio(self, user_id: int, context: ContextTypes.DEFAULT_TYPE) -> str:
         """尝试通过 get_chat 拉取用户简介；失败则空串。"""

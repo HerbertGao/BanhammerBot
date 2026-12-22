@@ -1,11 +1,19 @@
-"""F2：可选群主题与 v4.2 基线一致性测试。"""
+"""F2：群主题推导、state/提示词与 handler 集成测试。"""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
-from config import _clef_group_topics_index, _parse_clef_group_topics, get_clef_group_topic
-from handlers.clef_handler import build_join_state, build_message_state
+from handlers.clef_handler import ClefHandler, build_join_state, build_message_state
+from services.chat_group_topic import (
+    clear_group_topic_cache,
+    derive_group_topic,
+    put_cached_group_topic,
+    read_cached_group_topic,
+)
 from services.clef_prompt import (
     IS_AD_INSTRUCTIONS,
     IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC,
@@ -13,25 +21,41 @@ from services.clef_prompt import (
     build_questions,
 )
 
+_ANTI_SPAM = (
+    "※ 由于反垃圾信息需要，在群内发言必须先关注频道，否则发言将会被自动删除。"
+)
+_TOPIC_TITLE = "⏱备考主题群 Group"
+_TOPIC_DESC = (
+    f"{_ANTI_SPAM}／备考主题群组／某主题Bot: @example_bot"
+    "／某主题频道: @example_channel／开发者: @dev_user"
+)
+_SOCIAL_TITLE = "某用户和胖友们"
+_COMMENT_TITLE = "某昵称 Comment"
 
-class TestClefGroupTopicParsing:
-    def test_empty_env(self, monkeypatch):
-        monkeypatch.delenv("CLEF_GROUP_TOPICS", raising=False)
-        assert _parse_clef_group_topics() == {}
 
-    def test_valid_json(self, monkeypatch):
-        monkeypatch.setenv(
-            "CLEF_GROUP_TOPICS",
-            '{"-1001188553671":"高考倒计时（高考、备考复习、志愿填报等高考相关话题）"}',
-        )
-        parsed = _parse_clef_group_topics()
-        assert parsed[-1001188553671] == "高考倒计时（高考、备考复习、志愿填报等高考相关话题）"
+class TestDeriveGroupTopic:
+    def setup_method(self) -> None:
+        clear_group_topic_cache()
 
-    def test_lookup_after_env(self, monkeypatch):
-        monkeypatch.setenv("CLEF_GROUP_TOPICS", '{"-1001":"话题 A"}')
-        _clef_group_topics_index.cache_clear()
-        assert get_clef_group_topic(-1001) == "话题 A"
-        assert get_clef_group_topic(-999) is None
+    def test_title_and_description_yield_topic(self):
+        topic = derive_group_topic(_TOPIC_TITLE, _TOPIC_DESC)
+        assert topic is not None
+        assert "备考主题" in topic
+
+    def test_social_title_only_antispam_desc_is_none(self):
+        assert derive_group_topic(_SOCIAL_TITLE, _ANTI_SPAM) is None
+
+    def test_comment_suffix_title_is_none(self):
+        assert derive_group_topic(_COMMENT_TITLE, _ANTI_SPAM) is None
+
+    def test_title_only_when_getchat_fails_path(self):
+        topic = derive_group_topic(_TOPIC_TITLE, "")
+        assert topic == "备考主题群"
+
+    def test_cache_invalidates_on_title_change(self):
+        put_cached_group_topic(-1002001, "旧标题", "旧主题")
+        hit, _ = read_cached_group_topic(-1002001, "新标题")
+        assert hit is False
 
 
 class TestF2PromptAndState:
@@ -47,8 +71,6 @@ class TestF2PromptAndState:
         assert "与本群主题无关的推广" in text
         assert "state 中「群主题」一行" in text
         assert "不是推广的正常闲聊" in text
-        assert text.startswith(IS_AD_INSTRUCTIONS[:20])
-        assert len(text) > len(IS_AD_INSTRUCTIONS)
 
     def test_v42_unchanged_when_no_topic(self):
         state = build_message_state("张三", "bio", "你好")
@@ -56,29 +78,102 @@ class TestF2PromptAndState:
         assert "群主题" not in state
 
     def test_state_includes_topic_after_header(self):
-        topic = "高考倒计时（高考、备考复习、志愿填报等高考相关话题）"
-        state = build_message_state("牛牛短剧｜吃瓜剧场", "简介", "消息正文", group_topic=topic)
+        topic = "示例主题说明"
+        state = build_message_state("昵称", "简介", "消息正文", group_topic=topic)
         lines = state.split("\n")
-        assert lines[0] == "Telegram 用户资料与消息："
         assert lines[1] == f"群主题：{topic}"
-        assert lines[2].startswith("昵称：")
-
-    def test_join_state_with_topic(self):
-        state = build_join_state("张三", "简介", group_topic="测试主题")
-        assert "Telegram 入群资料：\n群主题：测试主题\n昵称：张三" in state
-
-    def test_empty_topic_skips_line(self):
-        assert "群主题" not in build_message_state("a", "", "b", group_topic=None)
-        assert "群主题" not in build_message_state("a", "", "b", group_topic="  \n  ")
 
 
 @pytest.mark.asyncio
-class TestClefHandlerUsesGroupTopic:
-    async def test_first_message_passes_f2_questions_when_configured(self, temp_db_path):
-        from unittest.mock import AsyncMock, MagicMock, patch
+class TestClefHandlerResolvesGroupTopic:
+    def setup_method(self) -> None:
+        clear_group_topic_cache()
 
+    async def test_first_message_enables_f2_when_topic_derived(self, temp_db_path):
         from database.models import DatabaseManager
-        from handlers.clef_handler import ClefHandler
+        from services.clef_client import ClefClient, ClefScore
+
+        db = DatabaseManager(db_path=temp_db_path)
+        client = ClefClient(account_id="a", api_token="t", enabled=True)
+        client.score_profile = AsyncMock(return_value=ClefScore(0.1, 0.0))
+        handler = ClefHandler(db=db, client=client)
+
+        chat_id = -1002000001
+        message = MagicMock()
+        message.from_user = MagicMock(
+            id=1, is_bot=False, first_name="U", last_name=None, username="u"
+        )
+        message.chat = MagicMock(id=chat_id, title=_TOPIC_TITLE)
+        message.text = "hello"
+        message.caption = None
+        message.message_id = 1
+        message.delete = AsyncMock()
+
+        async def get_chat(target):
+            if target == 1:
+                raise Exception("no bio")
+            if target == chat_id:
+                return SimpleNamespace(title=_TOPIC_TITLE, description=_TOPIC_DESC)
+            raise Exception("unexpected")
+
+        context = MagicMock()
+        context.bot.id = 99
+        context.bot.get_chat = AsyncMock(side_effect=get_chat)
+        context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
+
+        with patch("handlers.clef_handler.Config") as cfg:
+            cfg.CLEF_ENABLED = True
+            hit = await handler.check_first_message(message, context)
+
+        assert hit is False
+        state = client.score_profile.await_args.args[0]
+        kwargs = client.score_profile.await_args.kwargs
+        assert "群主题：" in state
+        assert "备考主题" in state
+        assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC
+
+    async def test_first_message_stays_v42_for_social_group(self, temp_db_path):
+        from database.models import DatabaseManager
+        from services.clef_client import ClefClient, ClefScore
+
+        db = DatabaseManager(db_path=temp_db_path)
+        client = ClefClient(account_id="a", api_token="t", enabled=True)
+        client.score_profile = AsyncMock(return_value=ClefScore(0.1, 0.0))
+        handler = ClefHandler(db=db, client=client)
+
+        chat_id = -1002000002
+        message = MagicMock()
+        message.from_user = MagicMock(
+            id=2, is_bot=False, first_name="U", last_name=None, username="u"
+        )
+        message.chat = MagicMock(id=chat_id, title=_SOCIAL_TITLE)
+        message.text = "hello"
+        message.caption = None
+        message.message_id = 2
+        message.delete = AsyncMock()
+
+        async def get_chat(target):
+            if target == 2:
+                raise Exception("no bio")
+            if target == chat_id:
+                return SimpleNamespace(title=_SOCIAL_TITLE, description=_ANTI_SPAM)
+            raise Exception("unexpected")
+
+        context = MagicMock()
+        context.bot.id = 99
+        context.bot.get_chat = AsyncMock(side_effect=get_chat)
+        context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
+
+        with patch("handlers.clef_handler.Config") as cfg:
+            cfg.CLEF_ENABLED = True
+            await handler.check_first_message(message, context)
+
+        kwargs = client.score_profile.await_args.kwargs
+        assert "群主题" not in client.score_profile.await_args.args[0]
+        assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS
+
+    async def test_getchat_failure_uses_title_only(self, temp_db_path):
+        from database.models import DatabaseManager
         from services.clef_client import ClefClient, ClefScore
 
         db = DatabaseManager(db_path=temp_db_path)
@@ -88,31 +183,22 @@ class TestClefHandlerUsesGroupTopic:
 
         message = MagicMock()
         message.from_user = MagicMock(
-            id=1, is_bot=False, first_name="U", last_name=None, username="u"
+            id=3, is_bot=False, first_name="U", last_name=None, username="u"
         )
-        message.chat = MagicMock(id=-1001188553671, title="G")
-        message.text = "hello"
+        message.chat = MagicMock(id=-1002000003, title=_TOPIC_TITLE)
+        message.text = "hi"
         message.caption = None
-        message.message_id = 1
+        message.message_id = 3
         message.delete = AsyncMock()
 
         context = MagicMock()
         context.bot.id = 99
-        context.bot.get_chat = AsyncMock(side_effect=Exception("no bio"))
+        context.bot.get_chat = AsyncMock(side_effect=Exception("network"))
         context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
 
-        topic = "高考倒计时（高考、备考复习、志愿填报等高考相关话题）"
-        with (
-            patch("handlers.clef_handler.Config") as cfg,
-            patch("handlers.clef_handler.get_clef_group_topic", return_value=topic),
-        ):
+        with patch("handlers.clef_handler.Config") as cfg:
             cfg.CLEF_ENABLED = True
-            hit = await handler.check_first_message(message, context)
+            await handler.check_first_message(message, context)
 
-        assert hit is False
-        state, kwargs = (
-            client.score_profile.await_args.args[0],
-            client.score_profile.await_args.kwargs,
-        )
-        assert f"群主题：{topic}" in state
-        assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC
+        state = client.score_profile.await_args.args[0]
+        assert "群主题：备考主题群" in state

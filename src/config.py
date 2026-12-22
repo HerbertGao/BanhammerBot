@@ -1,7 +1,5 @@
-import json
 import os
 import re
-from functools import lru_cache
 
 from dotenv import load_dotenv
 
@@ -97,36 +95,6 @@ def parse_variant_mode(raw: str | None) -> str:
     return "off"
 
 
-def _parse_clef_group_topics() -> dict[int, str]:
-    """解析 CLEF_GROUP_TOPICS：JSON 对象，键为群 chat_id，值为群主题说明。
-
-    示例：{"-1001188553671":"高考倒计时（高考、备考复习、志愿填报等高考相关话题）"}
-    解析失败或空环境变量时返回空 dict；未配置的群不传群主题，保持 v4.2 行为。
-    """
-    raw = os.getenv("CLEF_GROUP_TOPICS", "").strip()
-    if not raw:
-        return {}
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    parsed: dict[int, str] = {}
-    for key, value in data.items():
-        if not isinstance(value, str):
-            continue
-        topic = " ".join(value.split()).strip()
-        if not topic:
-            continue
-        try:
-            chat_id = int(str(key).strip())
-        except ValueError:
-            continue
-        parsed[chat_id] = topic
-    return parsed
-
-
 def _parse_chat_ids(name: str) -> frozenset[int]:
     """逗号分隔的群 ID。空表示不按群限制。"""
     raw = os.getenv(name, "")
@@ -189,8 +157,6 @@ class Config:
     _clef_threshold = _parse_float_env("CLEF_AUTO_KICK_THRESHOLD", 0.80)
     CLEF_AUTO_KICK_THRESHOLD = _clef_threshold if 0.0 < _clef_threshold <= 1.0 else 0.80
     CLEF_TIMEOUT = _parse_float_env("CLEF_TIMEOUT", 15.0)
-    # 启动时快照；运行时 lookup 走 get_clef_group_topic() / _clef_group_topics_index()
-    CLEF_GROUP_TOPICS = _parse_clef_group_topics()
     # 新成员入群后窗口期内逐条消息 clef（需有 join_scored_at）。0 表示仅评首条（与旧行为一致）。
     CLEF_NEW_MEMBER_WINDOW_HOURS = _parse_int_env("CLEF_NEW_MEMBER_WINDOW_HOURS", 72, 0, 8760)
     # 窗口内单用户最多评分条数（含首条）。0 表示窗口内不设条数上限。
@@ -225,17 +191,6 @@ class Config:
         "min_length_ratio": 0.75,
         "inflight_hold_seconds": 30,
     }
-
-
-@lru_cache(maxsize=1)
-def _clef_group_topics_index() -> dict[int, str]:
-    """惰性读取，便于测试通过 monkeypatch 环境变量后 clear_cache 再加载。"""
-    return _parse_clef_group_topics()
-
-
-def get_clef_group_topic(chat_id: int) -> str | None:
-    """返回该群的 clef 群主题；未配置时 None（不写入 state、不启用 F2 规则）。"""
-    return _clef_group_topics_index().get(chat_id)
 
 
 def _warn_variant_mode(warnings: list[str]) -> None:

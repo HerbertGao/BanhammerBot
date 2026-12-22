@@ -55,9 +55,7 @@ CLOUDFLARE_ACCOUNT_ID=
 CLOUDFLARE_AI_TOKEN=
 CLEF_AUTO_KICK_THRESHOLD=0.80
 CLEF_TIMEOUT=15
-# 可选：JSON，键为群 chat_id，值为 clef 群主题说明。仅配置的群启用 F2「与本群主题无关的推广」。
-# 未配置的群保持 v4.2。示例：
-# CLEF_GROUP_TOPICS={"-1001188553671":"高考倒计时（高考、备考复习、志愿填报等高考相关话题）"}
+# clef F2 群主题：评分时从各群实时标题与简介推导；看不出主题时不启用 F2（保持 v4.2）。
 # CLEF_NEW_MEMBER_WINDOW_HOURS=72
 # CLEF_NEW_MEMBER_MAX_MESSAGES=10
 
