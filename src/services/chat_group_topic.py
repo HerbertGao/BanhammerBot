@@ -12,12 +12,12 @@ from typing import Optional
 
 # 简介中常见的反垃圾套话（去掉后剩余片段才可能成为主题线索）
 _ANTI_SPAM_LINE = re.compile(
-    r"※?\s*由于反垃圾信息需要.*?自动删除[。.]?",
-    re.IGNORECASE | re.DOTALL,
+    r"※?\s*由于反垃圾信息需要[^／\n]*自动删除[。.]?",
+    re.IGNORECASE,
 )
 _FOLLOW_CHANNEL_LINE = re.compile(
-    r"在群内发言必须先关注频道.*?(?:自动删除|发言)[^.。\n]*[。.]?",
-    re.IGNORECASE | re.DOTALL,
+    r"在群内发言必须先关注频道[^／\n]*",
+    re.IGNORECASE,
 )
 _ANTI_SPAM_FRAGMENT = re.compile(
     r"反垃圾|必须先关注频道|发言将会被自动删除|关注频道.*发言",
@@ -59,7 +59,9 @@ def _title_looks_like_social_chat_name(raw_title: str, cleaned_title: str) -> bo
         return True
     if _MENTION_ONLY.match(cleaned_title):
         return True
-    if re.search(r"(胖友|朋友们|友们|好友)", cleaned_title):
+    if re.search(r"胖友", cleaned_title):
+        return True
+    if re.search(r"和朋友们?$", cleaned_title):
         return True
     lower = cleaned_title.lower()
     if lower in {"group", "comment"}:
@@ -77,11 +79,20 @@ def _topic_from_title(title: str) -> Optional[str]:
     return cleaned
 
 
-def _strip_antispam_from_description(description: str) -> str:
-    text = _one_line(description)
-    text = _ANTI_SPAM_LINE.sub("", text)
-    text = _FOLLOW_CHANNEL_LINE.sub("", text)
-    return text.strip()
+def _segment_is_antispam_boilerplate(segment: str) -> bool:
+    """整段是否为反垃圾套话（按段判断，不跨分隔符吞掉后续主题）。"""
+    seg = _one_line(segment)
+    if not seg:
+        return True
+    if _ANTI_SPAM_LINE.fullmatch(seg) or _FOLLOW_CHANNEL_LINE.fullmatch(seg):
+        return True
+    if _ANTI_SPAM_LINE.search(seg) and len(seg) < 120:
+        return True
+    if _FOLLOW_CHANNEL_LINE.search(seg) and _ANTI_SPAM_FRAGMENT.search(seg):
+        return True
+    if _ANTI_SPAM_FRAGMENT.search(seg) and _cjk_count(seg) < 8:
+        return True
+    return False
 
 
 def _split_description_segments(description: str) -> list[str]:
@@ -113,9 +124,10 @@ def _normalize_description_segment(segment: str) -> str:
 
 
 def _topic_parts_from_description(description: str) -> list[str]:
-    stripped = _strip_antispam_from_description(description)
     parts: list[str] = []
-    for raw in _split_description_segments(stripped):
+    for raw in _split_description_segments(description):
+        if _segment_is_antispam_boilerplate(raw):
+            continue
         normalized = _normalize_description_segment(raw)
         if not normalized:
             continue

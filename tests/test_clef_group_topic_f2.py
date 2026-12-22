@@ -60,6 +60,18 @@ class TestDeriveGroupTopic:
         wrapped = _ANTI_SPAM[:20] + "\n" + _ANTI_SPAM[20:]
         assert derive_group_topic("某主题群", wrapped) is None
 
+    def test_topic_after_separator_not_removed_by_antispam(self):
+        desc = f"{_ANTI_SPAM}／备考主题群组"
+        topic = derive_group_topic(_TOPIC_TITLE, desc)
+        assert topic is not None
+        assert "备考主题" in topic
+
+    def test_newline_separated_topic_preserved(self):
+        desc = f"{_ANTI_SPAM}\n备考主题群组"
+        topic = derive_group_topic(_TOPIC_TITLE, desc)
+        assert topic is not None
+        assert "备考主题" in topic
+
     def test_cache_invalidates_on_title_change(self):
         put_cached_group_topic(-1002001, "旧标题", "旧主题")
         hit, _ = read_cached_group_topic(-1002001, "新标题")
