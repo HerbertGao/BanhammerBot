@@ -72,6 +72,10 @@ class TestDeriveGroupTopic:
         assert "反垃圾" in topic
         assert "自动删除" in topic
 
+    def test_developer_only_line_not_used_as_topic(self):
+        assert derive_group_topic("某群 Group", "开发者: 张三") is None
+        assert derive_group_topic(_SOCIAL_TITLE, "开发者: @dev_user") is None
+
     def test_developer_slash_topic_segment_keeps_topic(self):
         desc = "开发者: @dev_user/某主题讨论区"
         topic = derive_group_topic("群名 Group", desc)

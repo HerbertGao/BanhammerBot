@@ -110,6 +110,9 @@ def _normalize_description_segment(segment: str) -> str:
         remainder = re.sub(r"^(开发者|developer)\s*[：:]\s*", "", seg, flags=re.IGNORECASE).strip()
         if not remainder:
             return ""
+        # 无分隔符时视为纯开发者署名（@ 或人名），不作为群主题
+        if not re.search(r"[／/]", remainder):
+            return ""
         pieces = [_one_line(p) for p in re.split(r"[／/]+", remainder) if _one_line(p)]
         collected = [_normalize_description_segment_body(p) for p in pieces]
         collected = [c for c in collected if c]
