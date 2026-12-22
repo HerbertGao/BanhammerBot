@@ -40,27 +40,39 @@ class TestDeriveGroupTopic:
         assert topic is not None
         assert "备考主题" in topic
 
-    def test_social_title_only_antispam_desc_is_none(self):
-        assert derive_group_topic(_SOCIAL_TITLE, _ANTI_SPAM) is None
+    def test_social_title_with_description_uses_desc_text(self):
+        topic = derive_group_topic(_SOCIAL_TITLE, _ANTI_SPAM)
+        assert topic is not None
+        assert "反垃圾" in topic
 
-    def test_comment_suffix_title_is_none(self):
-        assert derive_group_topic(_COMMENT_TITLE, _ANTI_SPAM) is None
+    def test_comment_suffix_title_still_skips_title_for_f2_title_part(self):
+        topic = derive_group_topic(_COMMENT_TITLE, _ANTI_SPAM)
+        assert topic is not None
+        assert "反垃圾" in topic
+        assert "Comment" not in topic
 
     def test_title_only_when_getchat_fails_path(self):
         topic = derive_group_topic(_TOPIC_TITLE, "", title_only_fallback=True)
         assert topic == "备考主题群"
 
+    def test_title_with_antispam_only_description_includes_both(self):
+        topic = derive_group_topic(_TOPIC_TITLE, _ANTI_SPAM)
+        assert topic is not None
+        assert "备考主题群" in topic
+        assert "反垃圾" in topic
+
     def test_title_without_desc_parts_needs_fallback(self):
-        assert derive_group_topic(_TOPIC_TITLE, _ANTI_SPAM) is None
-        assert (
-            derive_group_topic(_TOPIC_TITLE, _ANTI_SPAM, title_only_fallback=True) == "备考主题群"
-        )
+        assert derive_group_topic(_TOPIC_TITLE, "") is None
+        assert derive_group_topic(_TOPIC_TITLE, "", title_only_fallback=True) == "备考主题群"
 
-    def test_wrapped_antispam_only_description_is_none(self):
+    def test_antispam_description_preserved_across_newlines(self):
         wrapped = _ANTI_SPAM[:20] + "\n" + _ANTI_SPAM[20:]
-        assert derive_group_topic("某主题群", wrapped) is None
+        topic = derive_group_topic("某主题群 Group", wrapped)
+        assert topic is not None
+        assert "反垃圾" in topic
+        assert "自动删除" in topic
 
-    def test_multiline_antispam_fragments_yield_no_topic(self):
+    def test_multiline_description_segments_joined_in_topic(self):
         desc = "\n".join(
             [
                 "※ 由于反垃圾信息需要，",
@@ -68,9 +80,12 @@ class TestDeriveGroupTopic:
                 "否则发言将会被自动删除。",
             ]
         )
-        assert derive_group_topic("某主题群 Group", desc) is None
+        topic = derive_group_topic("某主题群 Group", desc)
+        assert topic is not None
+        assert "反垃圾" in topic
+        assert "自动删除" in topic
 
-    def test_topic_after_separator_not_removed_by_antispam(self):
+    def test_topic_after_separator_preserved(self):
         desc = f"{_ANTI_SPAM}／备考主题群组"
         topic = derive_group_topic(_TOPIC_TITLE, desc)
         assert topic is not None
@@ -162,7 +177,47 @@ class TestClefHandlerResolvesGroupTopic:
         assert "备考主题" in state
         assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC
 
-    async def test_first_message_stays_v42_for_social_group(self, temp_db_path):
+    async def test_first_message_stays_v42_for_social_group_empty_desc(self, temp_db_path):
+        from database.models import DatabaseManager
+        from services.clef_client import ClefClient, ClefScore
+
+        db = DatabaseManager(db_path=temp_db_path)
+        client = ClefClient(account_id="a", api_token="t", enabled=True)
+        client.score_profile = AsyncMock(return_value=ClefScore(0.1, 0.0))
+        handler = ClefHandler(db=db, client=client)
+
+        chat_id = -1002000004
+        message = MagicMock()
+        message.from_user = MagicMock(
+            id=4, is_bot=False, first_name="U", last_name=None, username="u"
+        )
+        message.chat = MagicMock(id=chat_id, title=_SOCIAL_TITLE)
+        message.text = "hello"
+        message.caption = None
+        message.message_id = 4
+        message.delete = AsyncMock()
+
+        async def get_chat(target):
+            if target == 4:
+                raise Exception("no bio")
+            if target == chat_id:
+                return SimpleNamespace(title=_SOCIAL_TITLE, description="")
+            raise Exception("unexpected")
+
+        context = MagicMock()
+        context.bot.id = 99
+        context.bot.get_chat = AsyncMock(side_effect=get_chat)
+        context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
+
+        with patch("handlers.clef_handler.Config") as cfg:
+            cfg.CLEF_ENABLED = True
+            await handler.check_first_message(message, context)
+
+        kwargs = client.score_profile.await_args.kwargs
+        assert "群主题" not in client.score_profile.await_args.args[0]
+        assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS
+
+    async def test_first_message_enables_f2_when_social_title_but_desc_has_text(self, temp_db_path):
         from database.models import DatabaseManager
         from services.clef_client import ClefClient, ClefScore
 
@@ -198,9 +253,11 @@ class TestClefHandlerResolvesGroupTopic:
             cfg.CLEF_ENABLED = True
             await handler.check_first_message(message, context)
 
+        state = client.score_profile.await_args.args[0]
         kwargs = client.score_profile.await_args.kwargs
-        assert "群主题" not in client.score_profile.await_args.args[0]
-        assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS
+        assert "群主题：" in state
+        assert "反垃圾" in state
+        assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC
 
     async def test_getchat_failure_uses_title_only(self, temp_db_path):
         from database.models import DatabaseManager

@@ -10,20 +10,6 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-# 简介中常见的反垃圾套话（去掉后剩余片段才可能成为主题线索）
-_ANTI_SPAM_LINE = re.compile(
-    r"※?\s*由于反垃圾信息需要[^／\n]*自动删除[。.]?",
-    re.IGNORECASE,
-)
-_FOLLOW_CHANNEL_LINE = re.compile(
-    r"在群内发言必须先关注频道[^／\n]*",
-    re.IGNORECASE,
-)
-_ANTI_SPAM_FRAGMENT = re.compile(
-    r"反垃圾|由于反垃圾|必须先关注频道|发言将会被自动删除|否则发言将会|在群内发言",
-    re.IGNORECASE,
-)
-
 # 去掉标题首尾装饰与常见英文后缀
 _TITLE_EMOJI_PREFIX = re.compile(
     r"^[\s\u200d\uFE0F" r"\U0001F300-\U0001FAFF" r"\u2600-\u27BF" r"⏱⌛⏳]+",
@@ -79,37 +65,6 @@ def _topic_from_title(title: str) -> Optional[str]:
     return cleaned
 
 
-def _segment_is_antispam_boilerplate(segment: str) -> bool:
-    """整段是否为反垃圾套话（按段判断，不跨分隔符吞掉后续主题）。"""
-    seg = _one_line(segment)
-    if not seg:
-        return True
-    if _ANTI_SPAM_LINE.fullmatch(seg) or _FOLLOW_CHANNEL_LINE.fullmatch(seg):
-        return True
-    if _ANTI_SPAM_LINE.search(seg) and len(seg) < 120:
-        return True
-    if _FOLLOW_CHANNEL_LINE.search(seg) and _ANTI_SPAM_FRAGMENT.search(seg):
-        return True
-    if _ANTI_SPAM_FRAGMENT.search(seg):
-        return True
-    return False
-
-
-def _description_is_antispam_only(description: str) -> bool:
-    """整段简介折叠后是否只剩反垃圾套话（换行拆碎时也判定为无主题）。"""
-    collapsed = _one_line(description)
-    if not collapsed:
-        return True
-    if not (
-        _ANTI_SPAM_LINE.search(collapsed) or ("反垃圾" in collapsed and "自动删除" in collapsed)
-    ):
-        return False
-    remainder = _ANTI_SPAM_LINE.sub("", collapsed)
-    remainder = _FOLLOW_CHANNEL_LINE.sub("", remainder)
-    remainder = re.sub(r"[※\s，,。．.]", "", remainder)
-    return _cjk_count(remainder) < 4
-
-
 def _split_description_segments(description: str) -> list[str]:
     if not description:
         return []
@@ -118,14 +73,9 @@ def _split_description_segments(description: str) -> list[str]:
 
 
 def _normalize_description_segment(segment: str) -> str:
+    """去掉开发者行与纯 @ 段；其余简介原文保留进入群主题。"""
     seg = _one_line(segment)
     if not seg:
-        return ""
-    if (
-        _ANTI_SPAM_LINE.search(seg)
-        or _FOLLOW_CHANNEL_LINE.search(seg)
-        or _ANTI_SPAM_FRAGMENT.search(seg)
-    ):
         return ""
     if _META_DESC_LINE.match(seg):
         return ""
@@ -139,12 +89,8 @@ def _normalize_description_segment(segment: str) -> str:
 
 
 def _topic_parts_from_description(description: str) -> list[str]:
-    if _description_is_antispam_only(description):
-        return []
     parts: list[str] = []
     for raw in _split_description_segments(description):
-        if _segment_is_antispam_boilerplate(raw):
-            continue
         normalized = _normalize_description_segment(raw)
         if not normalized:
             continue
