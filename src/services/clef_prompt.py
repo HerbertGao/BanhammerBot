@@ -24,9 +24,7 @@ _IS_AD_GROUP_TOPIC_RULE_5 = (
     "与本群主题相关的讨论、提问、提醒不算\n"
 )
 _IS_AD_NEG_FIRST_BULLET = "- 正常聊天、自我介绍、介绍自己的开源项目或 Bot\n"
-_IS_AD_NEG_OFF_TOPIC_CHAT = (
-    "- 不是推广的正常闲聊，即使内容与本群主题无关，也不要仅因此判「是」\n"
-)
+_IS_AD_NEG_OFF_TOPIC_CHAT = "- 不是推广的正常闲聊，即使内容与本群主题无关，也不要仅因此判「是」\n"
 
 
 def is_ad_instructions_with_group_topic() -> str:
@@ -66,10 +64,8 @@ def build_questions(*, use_group_topic: bool = False) -> dict:
     """构建 clef-flash questions 字段。首条/入群仍用这份账号级说明。
 
     use_group_topic 为 True 时附加 F2 第 5 条与判否补充句；须与 state 中的「群主题」行成对使用。
-  """
-    is_ad_text = (
-        IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC if use_group_topic else IS_AD_INSTRUCTIONS
-    )
+    """
+    is_ad_text = IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC if use_group_topic else IS_AD_INSTRUCTIONS
     return {
         "is_ad": {
             "type": "noul",

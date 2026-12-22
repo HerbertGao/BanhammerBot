@@ -45,19 +45,14 @@ class TestF2PromptAndState:
         text = q["is_ad"]["instructions"]
         assert text == IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC
         assert "与本群主题无关的推广" in text
-        assert 'state 中「群主题」一行' in text
+        assert "state 中「群主题」一行" in text
         assert "不是推广的正常闲聊" in text
         assert text.startswith(IS_AD_INSTRUCTIONS[:20])
         assert len(text) > len(IS_AD_INSTRUCTIONS)
 
     def test_v42_unchanged_when_no_topic(self):
         state = build_message_state("张三", "bio", "你好")
-        assert state == (
-            "Telegram 用户资料与消息：\n"
-            "昵称：张三\n"
-            "简介：bio\n"
-            "消息：你好"
-        )
+        assert state == ("Telegram 用户资料与消息：\n" "昵称：张三\n" "简介：bio\n" "消息：你好")
         assert "群主题" not in state
 
     def test_state_includes_topic_after_header(self):
@@ -92,7 +87,9 @@ class TestClefHandlerUsesGroupTopic:
         handler = ClefHandler(db=db, client=client)
 
         message = MagicMock()
-        message.from_user = MagicMock(id=1, is_bot=False, first_name="U", last_name=None, username="u")
+        message.from_user = MagicMock(
+            id=1, is_bot=False, first_name="U", last_name=None, username="u"
+        )
         message.chat = MagicMock(id=-1001188553671, title="G")
         message.text = "hello"
         message.caption = None
@@ -113,6 +110,9 @@ class TestClefHandlerUsesGroupTopic:
             hit = await handler.check_first_message(message, context)
 
         assert hit is False
-        state, kwargs = client.score_profile.await_args.args[0], client.score_profile.await_args.kwargs
+        state, kwargs = (
+            client.score_profile.await_args.args[0],
+            client.score_profile.await_args.kwargs,
+        )
         assert f"群主题：{topic}" in state
         assert kwargs["questions"]["is_ad"]["instructions"] == IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC

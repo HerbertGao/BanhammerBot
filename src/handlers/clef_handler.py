@@ -52,9 +52,7 @@ def _group_topic_line(group_topic: str | None) -> str:
     return f"群主题：{cleaned}\n"
 
 
-def build_join_state(
-    nickname: str, bio: str, *, group_topic: str | None = None
-) -> str:
+def build_join_state(nickname: str, bio: str, *, group_topic: str | None = None) -> str:
     """入群评分 state。"""
     return (
         "Telegram 入群资料：\n"
