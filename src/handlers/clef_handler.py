@@ -15,9 +15,10 @@ from telegram import Chat, ChatMemberUpdated, Contact, InlineKeyboardMarkup, Mes
 from telegram.constants import ChatMemberStatus, MessageOriginType
 from telegram.ext import ContextTypes
 
-from config import Config
+from config import Config, get_clef_group_topic
 from database.models import DatabaseManager
 from services.clef_client import ClefClient, ClefScore, clef_client
+from services.clef_prompt import build_questions
 from services.sticker_set_cache import lookup_sticker_set_title
 from services.variant_review import VariantReview
 from utils.logger import logger
@@ -41,15 +42,39 @@ def display_name(user: User) -> str:
     return " ".join(parts).strip() or (user.username or str(user.id))
 
 
-def build_join_state(nickname: str, bio: str) -> str:
+def _group_topic_line(group_topic: str | None) -> str:
+    """群主题单行；None 或空白时不输出（不写「未设置」）。"""
+    if group_topic is None:
+        return ""
+    cleaned = " ".join(group_topic.split()).strip()
+    if not cleaned:
+        return ""
+    return f"群主题：{cleaned}\n"
+
+
+def build_join_state(
+    nickname: str, bio: str, *, group_topic: str | None = None
+) -> str:
     """入群评分 state。"""
-    return "Telegram 入群资料：\n" f"昵称：{nickname or '（空）'}\n" f"简介：{bio or '（空）'}"
+    return (
+        "Telegram 入群资料：\n"
+        f"{_group_topic_line(group_topic)}"
+        f"昵称：{nickname or '（空）'}\n"
+        f"简介：{bio or '（空）'}"
+    )
 
 
-def build_message_state(nickname: str, bio: str, message_text: str) -> str:
+def build_message_state(
+    nickname: str,
+    bio: str,
+    message_text: str,
+    *,
+    group_topic: str | None = None,
+) -> str:
     """首条消息评分 state。"""
     return (
         "Telegram 用户资料与消息：\n"
+        f"{_group_topic_line(group_topic)}"
         f"昵称：{nickname or '（空）'}\n"
         f"简介：{bio or '（空）'}\n"
         f"消息：{message_text or '（空）'}"
@@ -306,9 +331,11 @@ class ClefHandler:
 
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        state = build_join_state(nickname, bio)
+        topic = get_clef_group_topic(chat.id)
+        state = build_join_state(nickname, bio, group_topic=topic)
+        questions = build_questions(use_group_topic=topic is not None)
 
-        score = await self.client.score_profile(state)
+        score = await self.client.score_profile(state, questions=questions)
         if score is None:
             return
 
@@ -377,9 +404,11 @@ class ClefHandler:
         text = message_text_for_scoring(message, body)
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        state = build_message_state(nickname, bio, text.strip())
+        topic = get_clef_group_topic(chat.id)
+        state = build_message_state(nickname, bio, text.strip(), group_topic=topic)
+        questions = build_questions(use_group_topic=topic is not None)
 
-        score = await self.client.score_profile(state)
+        score = await self.client.score_profile(state, questions=questions)
         if score is None:
             return False
 
@@ -620,9 +649,11 @@ class ClefHandler:
         """评分并按现有首条规则处理：未命中只标记消息已评分，命中则删消息并封禁。"""
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
-        state = build_message_state(nickname, bio, text.strip())
+        topic = get_clef_group_topic(chat.id)
+        state = build_message_state(nickname, bio, text.strip(), group_topic=topic)
+        questions = build_questions(use_group_topic=topic is not None)
 
-        score = await self.client.score_profile(state)
+        score = await self.client.score_profile(state, questions=questions)
         if score is None:
             self._log_message_skip(chat.id, user.id, "clef API 失败或超时(fail-open)")
             return False
