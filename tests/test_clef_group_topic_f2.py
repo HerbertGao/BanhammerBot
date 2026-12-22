@@ -21,9 +21,7 @@ from services.clef_prompt import (
     build_questions,
 )
 
-_ANTI_SPAM = (
-    "※ 由于反垃圾信息需要，在群内发言必须先关注频道，否则发言将会被自动删除。"
-)
+_ANTI_SPAM = "※ 由于反垃圾信息需要，在群内发言必须先关注频道，否则发言将会被自动删除。"
 _TOPIC_TITLE = "⏱备考主题群 Group"
 _TOPIC_DESC = (
     f"{_ANTI_SPAM}／备考主题群组／某主题Bot: @example_bot"
