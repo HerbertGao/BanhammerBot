@@ -210,7 +210,12 @@ class TestClefStickerFirstMessage:
             hit = await handler.check_first_message(message, context)
 
         assert hit is True
-        client.score_profile.assert_awaited_once_with(build_message_state("Ad Bot", "", BODY))
+        from services.clef_prompt import build_questions
+
+        client.score_profile.assert_awaited_once_with(
+            build_message_state("Ad Bot", "", BODY),
+            questions=build_questions(use_group_topic=False),
+        )
         context.bot.get_sticker_set.assert_awaited_once_with(SET_NAME)
         context.bot.get_file.assert_not_awaited()
         message.delete.assert_awaited()
@@ -266,8 +271,11 @@ class TestClefStickerFirstMessage:
 
         assert hit is True
         context.bot.get_sticker_set.assert_not_awaited()
+        from services.clef_prompt import build_questions
+
         client.score_profile.assert_awaited_once_with(
-            build_message_state("Ad Bot", "", "加群看项目 日赚10000")
+            build_message_state("Ad Bot", "", "加群看项目 日赚10000"),
+            questions=build_questions(use_group_topic=False),
         )
 
     async def test_whitespace_text_uses_sticker_title(self, temp_db_path):
@@ -281,7 +289,12 @@ class TestClefStickerFirstMessage:
 
         assert hit is False
         context.bot.get_sticker_set.assert_awaited_once_with(SET_NAME)
-        client.score_profile.assert_awaited_once_with(build_message_state("Ad Bot", "", BODY))
+        from services.clef_prompt import build_questions
+
+        client.score_profile.assert_awaited_once_with(
+            build_message_state("Ad Bot", "", BODY),
+            questions=build_questions(use_group_topic=False),
+        )
 
     async def test_get_sticker_set_error_fail_open(self, temp_db_path):
         db, client, handler = _handler(temp_db_path)

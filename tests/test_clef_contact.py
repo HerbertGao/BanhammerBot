@@ -267,7 +267,12 @@ class TestCheckContactMessage:
         with _clef_enabled():
             await handler.check_contact_message(message, context)
 
-        client.score_profile.assert_awaited_once_with(build_message_state("Member", "", body))
+        from services.clef_prompt import build_questions
+
+        client.score_profile.assert_awaited_once_with(
+            build_message_state("Member", "", body),
+            questions=build_questions(use_group_topic=False),
+        )
         _assert_no_phone_in_scoring_text(body, SPAM_PHONE)
 
     async def test_clef_failure_fail_open(self, temp_db_path):

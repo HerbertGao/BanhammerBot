@@ -164,6 +164,9 @@ class TestClefFirstMessageEnrichedScoring:
             hit = await handler.check_first_message(message, context)
 
         assert hit is True
+        from services.clef_prompt import build_questions
+
         client.score_profile.assert_awaited_once_with(
-            build_message_state("Fried Green Tomatoes", "", enriched)
+            build_message_state("Fried Green Tomatoes", "", enriched),
+            questions=build_questions(use_group_topic=False),
         )
