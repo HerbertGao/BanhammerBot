@@ -72,6 +72,19 @@ class TestDeriveGroupTopic:
         assert "反垃圾" in topic
         assert "自动删除" in topic
 
+    def test_substring_dedup_keeps_longer_description_part(self):
+        desc = "App／Apple 用户交流群"
+        topic = derive_group_topic("某主题群 Group", desc)
+        assert topic is not None
+        assert "Apple 用户交流群" in topic
+        assert "App" not in topic.split("；")
+
+    def test_https_url_kept_as_single_segment(self):
+        desc = "https://t.me/example_channel/path"
+        topic = derive_group_topic(_COMMENT_TITLE, desc)
+        assert topic is not None
+        assert "example_channel" in topic
+
     def test_english_topic_segment_kept_with_boilerplate(self):
         desc = f"{_ANTI_SPAM}／ExamPrep Community"
         topic = derive_group_topic(_COMMENT_TITLE, desc)

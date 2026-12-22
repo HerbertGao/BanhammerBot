@@ -74,10 +74,21 @@ def _topic_from_title(title: str) -> Optional[str]:
 
 
 def _split_description_segments(description: str) -> list[str]:
+    """按全角分隔符与换行切段，不按 ASCII `/` 切（避免拆开 URL）。"""
     if not description:
         return []
-    parts = re.split(r"[／/\n]+", description)
+    parts = re.split(r"[／\n]+", description)
     return [_one_line(p) for p in parts if _one_line(p)]
+
+
+def _merge_topic_part(parts: list[str], item: str) -> None:
+    """去重：保留更长片段，避免短拉丁标签误吞后续主题句。"""
+    if not item or item in parts:
+        return
+    parts[:] = [p for p in parts if not (p != item and p in item)]
+    if any(item in p and item != p for p in parts):
+        return
+    parts.append(item)
 
 
 def _normalize_description_segment(segment: str) -> str:
@@ -102,11 +113,7 @@ def _topic_parts_from_description(description: str) -> list[str]:
         normalized = _normalize_description_segment(raw)
         if not normalized:
             continue
-        if normalized in parts:
-            continue
-        if any(normalized in existing or existing in normalized for existing in parts):
-            continue
-        parts.append(normalized)
+        _merge_topic_part(parts, normalized)
     return parts
 
 
@@ -133,11 +140,16 @@ def derive_group_topic(
     if title_topic:
         combined.append(title_topic)
     for part in desc_parts:
-        if part in combined:
+        if title_topic and part == title_topic:
             continue
-        if title_topic and (part == title_topic or title_topic in part or part in title_topic):
+        if title_topic and title_topic in part:
+            if title_topic in combined:
+                combined.remove(title_topic)
+            _merge_topic_part(combined, part)
             continue
-        combined.append(part)
+        if title_topic and part in title_topic:
+            continue
+        _merge_topic_part(combined, part)
 
     if not combined:
         return None
