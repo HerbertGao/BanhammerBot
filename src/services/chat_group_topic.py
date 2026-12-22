@@ -20,7 +20,7 @@ _FOLLOW_CHANNEL_LINE = re.compile(
     re.IGNORECASE,
 )
 _ANTI_SPAM_FRAGMENT = re.compile(
-    r"反垃圾|必须先关注频道|发言将会被自动删除|关注频道.*发言",
+    r"反垃圾|由于反垃圾|必须先关注频道|发言将会被自动删除|否则发言将会|在群内发言",
     re.IGNORECASE,
 )
 
@@ -90,9 +90,24 @@ def _segment_is_antispam_boilerplate(segment: str) -> bool:
         return True
     if _FOLLOW_CHANNEL_LINE.search(seg) and _ANTI_SPAM_FRAGMENT.search(seg):
         return True
-    if _ANTI_SPAM_FRAGMENT.search(seg) and _cjk_count(seg) < 8:
+    if _ANTI_SPAM_FRAGMENT.search(seg):
         return True
     return False
+
+
+def _description_is_antispam_only(description: str) -> bool:
+    """整段简介折叠后是否只剩反垃圾套话（换行拆碎时也判定为无主题）。"""
+    collapsed = _one_line(description)
+    if not collapsed:
+        return True
+    if not (
+        _ANTI_SPAM_LINE.search(collapsed) or ("反垃圾" in collapsed and "自动删除" in collapsed)
+    ):
+        return False
+    remainder = _ANTI_SPAM_LINE.sub("", collapsed)
+    remainder = _FOLLOW_CHANNEL_LINE.sub("", remainder)
+    remainder = re.sub(r"[※\s，,。．.]", "", remainder)
+    return _cjk_count(remainder) < 4
 
 
 def _split_description_segments(description: str) -> list[str]:
@@ -124,6 +139,8 @@ def _normalize_description_segment(segment: str) -> str:
 
 
 def _topic_parts_from_description(description: str) -> list[str]:
+    if _description_is_antispam_only(description):
+        return []
     parts: list[str] = []
     for raw in _split_description_segments(description):
         if _segment_is_antispam_boilerplate(raw):

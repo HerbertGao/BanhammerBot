@@ -60,6 +60,16 @@ class TestDeriveGroupTopic:
         wrapped = _ANTI_SPAM[:20] + "\n" + _ANTI_SPAM[20:]
         assert derive_group_topic("某主题群", wrapped) is None
 
+    def test_multiline_antispam_fragments_yield_no_topic(self):
+        desc = "\n".join(
+            [
+                "※ 由于反垃圾信息需要，",
+                "在群内发言必须先关注频道，",
+                "否则发言将会被自动删除。",
+            ]
+        )
+        assert derive_group_topic("某主题群 Group", desc) is None
+
     def test_topic_after_separator_not_removed_by_antispam(self):
         desc = f"{_ANTI_SPAM}／备考主题群组"
         topic = derive_group_topic(_TOPIC_TITLE, desc)
