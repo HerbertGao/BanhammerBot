@@ -47,8 +47,18 @@ class TestDeriveGroupTopic:
         assert derive_group_topic(_COMMENT_TITLE, _ANTI_SPAM) is None
 
     def test_title_only_when_getchat_fails_path(self):
-        topic = derive_group_topic(_TOPIC_TITLE, "")
+        topic = derive_group_topic(_TOPIC_TITLE, "", title_only_fallback=True)
         assert topic == "备考主题群"
+
+    def test_title_without_desc_parts_needs_fallback(self):
+        assert derive_group_topic(_TOPIC_TITLE, _ANTI_SPAM) is None
+        assert (
+            derive_group_topic(_TOPIC_TITLE, _ANTI_SPAM, title_only_fallback=True) == "备考主题群"
+        )
+
+    def test_wrapped_antispam_only_description_is_none(self):
+        wrapped = _ANTI_SPAM[:20] + "\n" + _ANTI_SPAM[20:]
+        assert derive_group_topic("某主题群", wrapped) is None
 
     def test_cache_invalidates_on_title_change(self):
         put_cached_group_topic(-1002001, "旧标题", "旧主题")

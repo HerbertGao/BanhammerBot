@@ -12,11 +12,15 @@ from typing import Optional
 
 # 简介中常见的反垃圾套话（去掉后剩余片段才可能成为主题线索）
 _ANTI_SPAM_LINE = re.compile(
-    r"※?\s*由于反垃圾信息需要[^／\n]*自动删除[。.]?",
-    re.IGNORECASE,
+    r"※?\s*由于反垃圾信息需要.*?自动删除[。.]?",
+    re.IGNORECASE | re.DOTALL,
 )
 _FOLLOW_CHANNEL_LINE = re.compile(
-    r"在群内发言必须先关注频道[^／\n]*",
+    r"在群内发言必须先关注频道.*?(?:自动删除|发言)[^.。\n]*[。.]?",
+    re.IGNORECASE | re.DOTALL,
+)
+_ANTI_SPAM_FRAGMENT = re.compile(
+    r"反垃圾|必须先关注频道|发言将会被自动删除|关注频道.*发言",
     re.IGNORECASE,
 )
 
@@ -55,7 +59,7 @@ def _title_looks_like_social_chat_name(raw_title: str, cleaned_title: str) -> bo
         return True
     if _MENTION_ONLY.match(cleaned_title):
         return True
-    if "胖友" in cleaned_title:
+    if re.search(r"(胖友|朋友们|友们|好友)", cleaned_title):
         return True
     lower = cleaned_title.lower()
     if lower in {"group", "comment"}:
@@ -74,7 +78,7 @@ def _topic_from_title(title: str) -> Optional[str]:
 
 
 def _strip_antispam_from_description(description: str) -> str:
-    text = description
+    text = _one_line(description)
     text = _ANTI_SPAM_LINE.sub("", text)
     text = _FOLLOW_CHANNEL_LINE.sub("", text)
     return text.strip()
@@ -91,7 +95,11 @@ def _normalize_description_segment(segment: str) -> str:
     seg = _one_line(segment)
     if not seg:
         return ""
-    if _ANTI_SPAM_LINE.search(seg) or _FOLLOW_CHANNEL_LINE.search(seg):
+    if (
+        _ANTI_SPAM_LINE.search(seg)
+        or _FOLLOW_CHANNEL_LINE.search(seg)
+        or _ANTI_SPAM_FRAGMENT.search(seg)
+    ):
         return ""
     if _META_DESC_LINE.match(seg):
         return ""
@@ -119,10 +127,24 @@ def _topic_parts_from_description(description: str) -> list[str]:
     return parts
 
 
-def derive_group_topic(title: str | None, description: str | None) -> Optional[str]:
-    """从群标题与简介拼出群主题一行；无法判断时返回 None。"""
+def derive_group_topic(
+    title: str | None,
+    description: str | None,
+    *,
+    title_only_fallback: bool = False,
+) -> Optional[str]:
+    """从群标题与简介拼出群主题一行；无法判断时返回 None。
+
+    title_only_fallback 仅在 getChat 失败时为 True，允许仅凭标题推导。
+    成功读到简介但无主题片段时，不因标题单独启用 F2。
+    """
     title_topic = _topic_from_title(title or "")
     desc_parts = _topic_parts_from_description(description or "")
+
+    if not desc_parts:
+        if title_only_fallback and title_topic:
+            return title_topic
+        return None
 
     combined: list[str] = []
     if title_topic:

@@ -791,11 +791,9 @@ class ClefHandler:
             description = (getattr(full_chat, "description", None) or "").strip()
         except Exception as exc:
             logger.debug(f"clef: 无法 getChat 群简介 chat={chat.id}: {exc}")
-            topic = derive_group_topic(title, "")
-            put_cached_group_topic(chat.id, title, topic)
-            return topic
+            return derive_group_topic(title, "", title_only_fallback=True)
 
-        topic = derive_group_topic(title, description)
+        topic = derive_group_topic(title, description, title_only_fallback=False)
         put_cached_group_topic(chat.id, title, topic)
         return topic
 
