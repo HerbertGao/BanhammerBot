@@ -153,3 +153,61 @@ risk = "cr"
 
     def test_module_constants_reflect_bundle(self):
         assert clef_prompt.IS_AD_INSTRUCTIONS.startswith("判断该 Telegram")
+
+
+class TestGroupTopicComposeSafety:
+    def test_broken_is_ad_anchors_skip_f2_without_crash(self, tmp_path):
+        path = tmp_path / "broken.toml"
+        path.write_text(
+            """
+[is_ad]
+instructions = "完全自定义的 is_ad，没有内置锚点"
+
+[group_topic]
+rule_5 = "5. 规则"
+neg_off_topic_chat = "- 补充"
+
+[risk]
+instructions = "risk"
+criteria = ["1", "2", "3", "4"]
+
+[context]
+is_ad = "ctx"
+risk = "ctx risk"
+""",
+            encoding="utf-8",
+        )
+        store = ClefPromptStore()
+        store.configure(str(path))
+        bundle = store.get()
+        text = is_ad_instructions_with_group_topic(bundle)
+        assert text == bundle.is_ad_instructions
+        assert "完全自定义" in text
+        assert "5. 规则" not in text
+
+    def test_full_override_used_when_anchors_missing(self, tmp_path):
+        path = tmp_path / "override.toml"
+        path.write_text(
+            """
+[is_ad]
+instructions = "基底"
+instructions_with_group_topic = "整段覆盖的带群主题说明"
+
+[group_topic]
+rule_5 = "5. 规则"
+neg_off_topic_chat = "- 补充"
+
+[risk]
+instructions = "risk"
+criteria = ["1", "2", "3", "4"]
+
+[context]
+is_ad = "ctx"
+risk = "ctx risk"
+""",
+            encoding="utf-8",
+        )
+        store = ClefPromptStore()
+        store.configure(str(path))
+        bundle = store.get()
+        assert is_ad_instructions_with_group_topic(bundle) == "整段覆盖的带群主题说明"

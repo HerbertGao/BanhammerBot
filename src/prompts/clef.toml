@@ -1,5 +1,6 @@
 # clef-flash 中文区垃圾广告/引流检测提示词（v4.2）
 # 生产可通过 CLEF_PROMPTS_FILE 挂载覆盖本文件，修改后无需重启容器即可生效。
+# 若改写 [is_ad].instructions 且无法保留内置锚点，请同时填写 [is_ad].instructions_with_group_topic 整段覆盖带群主题说明。
 
 version = "4.2"
 

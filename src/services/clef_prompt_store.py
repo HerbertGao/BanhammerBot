@@ -35,6 +35,7 @@ class ClefPromptBundle:
     context_is_ad: str
     context_risk: str
     source_path: str
+    is_ad_with_group_topic_override: str | None = None
 
 
 def _nested_get(data: dict, section: str, key: str):
@@ -42,6 +43,41 @@ def _nested_get(data: dict, section: str, key: str):
     if not isinstance(block, dict):
         return None
     return block.get(key)
+
+
+def _parse_risk_criteria(data: dict) -> tuple[str, ...]:
+    criteria = _nested_get(data, "risk", "criteria")
+    if not isinstance(criteria, list) or not criteria:
+        raise ValueError("[risk].criteria 必须是非空数组")
+    parsed: list[str] = []
+    for index, item in enumerate(criteria):
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"[risk].criteria[{index}] 必须是非空字符串")
+        parsed.append(item.strip())
+    return tuple(parsed)
+
+
+def _parse_group_topic_override(data: dict) -> str | None:
+    override_raw = _nested_get(data, "is_ad", "instructions_with_group_topic")
+    if override_raw is None:
+        return None
+    if not isinstance(override_raw, str) or not override_raw.strip():
+        raise ValueError("[is_ad].instructions_with_group_topic 必须是非空字符串")
+    return override_raw.strip()
+
+
+def _warn_if_group_topic_not_composable(bundle: ClefPromptBundle, source: str) -> None:
+    if bundle.is_ad_with_group_topic_override:
+        return
+    from services.clef_prompt_anchors import is_ad_group_topic_composable
+
+    if is_ad_group_topic_composable(bundle.is_ad_instructions):
+        return
+    logger.warning(
+        "clef 提示词 is_ad 无法拼接群主题规则；"
+        "请保留内置锚点文案，或设置 [is_ad].instructions_with_group_topic 整段覆盖（来源 {}）",
+        source,
+    )
 
 
 def _parse_toml_bytes(raw: bytes, source: str) -> ClefPromptBundle:
@@ -58,20 +94,11 @@ def _parse_toml_bytes(raw: bytes, source: str) -> ClefPromptBundle:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"缺少或空字段 [{section}].{key}")
 
-    criteria = _nested_get(data, "risk", "criteria")
-    if not isinstance(criteria, list) or not criteria:
-        raise ValueError("[risk].criteria 必须是非空数组")
-    parsed_criteria: list[str] = []
-    for index, item in enumerate(criteria):
-        if not isinstance(item, str) or not item.strip():
-            raise ValueError(f"[risk].criteria[{index}] 必须是非空字符串")
-        parsed_criteria.append(item.strip())
-
     version = data.get("version")
     if version is not None and not isinstance(version, str):
         raise ValueError("version 必须是字符串")
 
-    return ClefPromptBundle(
+    bundle = ClefPromptBundle(
         version=(version or "4.2").strip(),
         is_ad_instructions=str(_nested_get(data, "is_ad", "instructions")).strip(),
         group_topic_rule_5=str(_nested_get(data, "group_topic", "rule_5")).strip(),
@@ -79,11 +106,14 @@ def _parse_toml_bytes(raw: bytes, source: str) -> ClefPromptBundle:
             _nested_get(data, "group_topic", "neg_off_topic_chat")
         ).strip(),
         risk_instructions=str(_nested_get(data, "risk", "instructions")).strip(),
-        risk_criteria=tuple(parsed_criteria),
+        risk_criteria=_parse_risk_criteria(data),
         context_is_ad=str(_nested_get(data, "context", "is_ad")).strip(),
         context_risk=str(_nested_get(data, "context", "risk")).strip(),
         source_path=source,
+        is_ad_with_group_topic_override=_parse_group_topic_override(data),
     )
+    _warn_if_group_topic_not_composable(bundle, source)
+    return bundle
 
 
 def _load_path(path: Path) -> ClefPromptBundle:

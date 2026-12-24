@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from services.clef_prompt_store import ClefPromptBundle, get_prompt_store
+from loguru import logger
 
-_IS_AD_AFTER_RULE_4 = (
-    "4. 硬广服务号：昵称、简介或消息像业务广告牌/服务菜单，在卖灰产服务或实物灰市。"
-    "包括整段罗列灰产服务（域名防红、谷歌防红、爆红、美国实卡接码、接码、打码、代申诉、抗投诉），"
-    "以及实物灰市销售：抵押车、走私车、水车、天津港半价车、走私电子产品、免税手机等。"
-    "业务招牌式昵称（如「…专卖」「…批发」）再配半价/走私/抵押/水车话术，"
-    "或短招牌本身（如「抵押车专卖🔥」）就是硬广，不必有长文案、价格表或链接\n"
+from services.clef_prompt_anchors import (
+    IS_AD_AFTER_RULE_4,
+    IS_AD_NEG_FIRST_BULLET,
+    is_ad_group_topic_composable,
 )
-_IS_AD_NEG_FIRST_BULLET = "- 正常聊天、自我介绍、介绍自己的开源项目或 Bot\n"
+from services.clef_prompt_store import ClefPromptBundle, get_prompt_store
 
 
 def _bundle() -> ClefPromptBundle:
@@ -21,19 +19,24 @@ def _bundle() -> ClefPromptBundle:
 def is_ad_instructions_with_group_topic(bundle: ClefPromptBundle | None = None) -> str:
     """在 v4.2 基础上附加 F2 群主题规则（仅当 state 含「群主题」行时使用）。"""
     b = bundle or _bundle()
+    override = b.is_ad_with_group_topic_override
+    if override:
+        return override
     base = b.is_ad_instructions
+    if not is_ad_group_topic_composable(base):
+        logger.warning(
+            "外置 is_ad 提示词缺少群主题拼接锚点，本次评分跳过 F2 规则 5（来源 {}）",
+            b.source_path,
+        )
+        return base
     rule_5 = b.group_topic_rule_5
     if not rule_5.endswith("\n"):
         rule_5 = rule_5 + "\n"
-    if _IS_AD_AFTER_RULE_4 not in base:
-        raise RuntimeError("is_ad 提示词结构已变，无法插入群主题规则")
-    if _IS_AD_NEG_FIRST_BULLET not in base:
-        raise RuntimeError("is_ad 判否结构已变，无法插入群主题规则")
-    text = base.replace(_IS_AD_AFTER_RULE_4, _IS_AD_AFTER_RULE_4 + rule_5, 1)
+    text = base.replace(IS_AD_AFTER_RULE_4, IS_AD_AFTER_RULE_4 + rule_5, 1)
     extra_neg = b.group_topic_neg_off_topic
     if not extra_neg.endswith("\n"):
         extra_neg = extra_neg + "\n"
-    return text.replace(_IS_AD_NEG_FIRST_BULLET, _IS_AD_NEG_FIRST_BULLET + extra_neg, 1)
+    return text.replace(IS_AD_NEG_FIRST_BULLET, IS_AD_NEG_FIRST_BULLET + extra_neg, 1)
 
 
 def build_questions(*, use_group_topic: bool = False) -> dict:
