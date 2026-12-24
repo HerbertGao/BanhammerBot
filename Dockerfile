@@ -28,6 +28,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 # 复制项目文件
 COPY main.py .
 COPY src/ ./src/
+# clef 默认提示词（可用 CLEF_PROMPTS_FILE 挂载覆盖）
 COPY scripts/ ./scripts/
 
 # 创建必要的目录

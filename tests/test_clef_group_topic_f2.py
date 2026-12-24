@@ -61,6 +61,8 @@ class TestF2PromptAndState:
         assert text == IS_AD_INSTRUCTIONS_WITH_GROUP_TOPIC
         assert "与本群主题无关的推广" in text
         assert "state 中「群主题」一行" in text
+        assert "引导去 @某账号 观看、收听、阅读、关注或领取" in text
+        assert "只是介绍自己的项目、作品或笔记" in text
 
     def test_v42_unchanged_when_no_topic(self):
         state = build_message_state("张三", "bio", "你好")

@@ -105,6 +105,7 @@ docker run -d \
 | `CLOUDFLARE_AI_TOKEN` | ❌ | - | Cloudflare Workers AI Token |
 | `CLEF_AUTO_KICK_THRESHOLD` | ❌ | 0.80 | 自动封禁阈值（命中后永久封禁，须在 Telegram 手动解封） |
 | `CLEF_VARIANT_MODE` | ❌ | off | 慢变体复评：off / shadow / enforce |
+| `CLEF_PROMPTS_FILE` | ❌ | （镜像内 `/app/src/prompts/clef.toml`） | 外置 clef 提示词 TOML；修改挂载文件后按 mtime 热重载，无需重建镜像 |
 | `VERSION` | ❌ | latest | 镜像版本 |
 
 **注意**：所有环境变量都通过 `.env` 文件配置，Docker 容器会自动读取该文件。
@@ -121,6 +122,14 @@ docker run -d \
 ### 挂载配置
 - **数据库**: `/opt/banhammer/data:/app/data`
 - **日志**: `/opt/banhammer/logs:/app/logs`
+- **clef 提示词（可选）**: 将仓库 `src/prompts/clef.toml` 复制到宿主机后挂载，并在 `.env` 设置 `CLEF_PROMPTS_FILE=/app/config/clef.toml`：
+  ```yaml
+  volumes:
+    - ./config/clef.toml:/app/config/clef.toml:ro
+  environment:
+    - CLEF_PROMPTS_FILE=/app/config/clef.toml
+  ```
+  提示词为 TOML 多行文本，保存文件后下一次评分请求会自动加载新版本，无需重启容器。
 
 ## GitHub Actions CI/CD
 
