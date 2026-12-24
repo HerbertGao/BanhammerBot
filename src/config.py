@@ -157,6 +157,8 @@ class Config:
     _clef_threshold = _parse_float_env("CLEF_AUTO_KICK_THRESHOLD", 0.80)
     CLEF_AUTO_KICK_THRESHOLD = _clef_threshold if 0.0 < _clef_threshold <= 1.0 else 0.80
     CLEF_TIMEOUT = _parse_float_env("CLEF_TIMEOUT", 15.0)
+    # 外置 clef 提示词 TOML；未设置时使用镜像内 src/prompts/clef.toml（支持 mtime 热重载）
+    CLEF_PROMPTS_FILE = os.getenv("CLEF_PROMPTS_FILE", "").strip() or None
     # 新成员入群后窗口期内逐条消息 clef（需有 join_scored_at）。0 表示仅评首条（与旧行为一致）。
     CLEF_NEW_MEMBER_WINDOW_HOURS = _parse_int_env("CLEF_NEW_MEMBER_WINDOW_HOURS", 72, 0, 8760)
     # 窗口内单用户最多评分条数（含首条）。0 表示窗口内不设条数上限。

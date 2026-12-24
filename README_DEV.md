@@ -62,6 +62,8 @@ DATABASE_URL=sqlite:///data/banhammer_bot.db
 CLOUDFLARE_ACCOUNT_ID=
 CLOUDFLARE_AI_TOKEN=
 CLEF_AUTO_KICK_THRESHOLD=0.80
+# 可选：外置 clef 提示词 TOML（见 src/prompts/clef.toml），支持改文件后热重载
+# CLEF_PROMPTS_FILE=/path/to/clef.toml
 ```
 
 ## 代码质量工具

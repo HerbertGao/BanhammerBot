@@ -10,6 +10,8 @@ services:
       - ./data:/app/data
       # 持久化日志
       - ./logs:/app/logs
+      # 可选：外置 clef 提示词（配合 CLEF_PROMPTS_FILE=/app/config/clef.toml）
+      # - ./config/clef.toml:/app/config/clef.toml:ro
     ports:
       - "8080:8080"
     healthcheck:
