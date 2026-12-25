@@ -10,7 +10,9 @@ import pytest
 from handlers.clef_handler import (
     build_join_state,
     build_message_state,
+    chat_member_in_group,
     display_name,
+    is_join_chat_member_transition,
     is_join_transition,
 )
 from services.clef_client import ClefClient, ClefScore, parse_clef_response
@@ -137,6 +139,26 @@ class TestJoinTransition:
 
     def test_left_to_administrator(self):
         assert is_join_transition("left", "administrator") is False
+
+    def test_restricted_is_member_flip_counts_as_join(self):
+        old_m = MagicMock()
+        old_m.status = "restricted"
+        old_m.is_member = False
+        new_m = MagicMock()
+        new_m.status = "restricted"
+        new_m.is_member = True
+        assert chat_member_in_group(old_m) is False
+        assert chat_member_in_group(new_m) is True
+        assert is_join_chat_member_transition(old_m, new_m) is True
+
+    def test_restricted_stays_member_not_join(self):
+        old_m = MagicMock()
+        old_m.status = "restricted"
+        old_m.is_member = True
+        new_m = MagicMock()
+        new_m.status = "restricted"
+        new_m.is_member = True
+        assert is_join_chat_member_transition(old_m, new_m) is False
 
 
 class TestDisplayName:
@@ -513,6 +535,33 @@ class TestClefJoin:
         assert db.has_clef_join_scored(chat.id, 555) is True
         assert db.get_clef_message_score_count(chat.id, 555) == 0
         assert not db.has_clef_message_scored(chat.id, 555)
+
+    async def test_rejoin_api_failure_keeps_prior_window_state(self, temp_db_path):
+        from database.models import DatabaseManager
+        from handlers.clef_handler import ClefHandler
+        from services.clef_client import ClefClient
+
+        db = DatabaseManager(db_path=temp_db_path)
+        db.mark_clef_join_scored(-100555, 555)
+        db.mark_clef_message_scored(-100555, 555)
+        db.record_clef_message_score_success(-100555, 555)
+
+        client = ClefClient(account_id="a", api_token="t", enabled=True)
+        client.score_profile = AsyncMock(return_value=None)
+        handler = ClefHandler(db=db, client=client)
+        update, _chat = _join_update()
+        context = MagicMock()
+        context.bot.id = 1
+        context.bot.get_chat = AsyncMock(side_effect=Exception("no bio"))
+        context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
+
+        with patch("handlers.clef_handler.Config") as cfg:
+            cfg.CLEF_ENABLED = True
+            await handler.handle_chat_member(update, context)
+
+        assert db.get_clef_message_score_count(-100555, 555) == 1
+        assert db.has_clef_message_scored(-100555, 555) is True
+        assert db.is_within_clef_new_member_window(-100555, 555, 72) is True
 
     async def test_join_ban_marks_both_paths(self, temp_db_path):
         from database.models import DatabaseManager
