@@ -257,10 +257,11 @@ class TestNewMemberWindowScoring:
         assert db.get_clef_message_score_count(CHAT, USER) == 1
 
     async def test_rejoin_after_expired_window_refreshes_message_scoring(self, temp_db_path):
+        from telegram import ChatMemberUpdated
+
         from database.models import DatabaseManager
         from handlers.clef_handler import ClefHandler
         from services.clef_client import ClefClient, ClefScore
-        from telegram import ChatMemberUpdated
 
         db = DatabaseManager(db_path=temp_db_path)
         _seed_new_member(temp_db_path, join_hours_ago=80, score_count=1, message_scored=True)

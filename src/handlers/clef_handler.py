@@ -330,9 +330,7 @@ class ClefHandler:
 
         if self.db.has_clef_join_scored(chat.id, user.id):
             self.db.refresh_clef_new_member_on_rejoin(chat.id, user.id)
-            logger.info(
-                f"clef: 重新入群，刷新新成员评分窗口 chat={chat.id} user={user.id}"
-            )
+            logger.info(f"clef: 重新入群，刷新新成员评分窗口 chat={chat.id} user={user.id}")
 
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
