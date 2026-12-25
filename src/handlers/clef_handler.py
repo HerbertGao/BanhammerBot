@@ -269,8 +269,29 @@ def format_sticker_set_message(title: str, set_name: str = "") -> str:
 
 
 def is_join_transition(old_status: str, new_status: str) -> bool:
-    """判断 ChatMember 更新是否为入群。"""
+    """判断 ChatMember 更新是否为入群（仅 status 字符串，供单测）。"""
     return old_status in _JOIN_OLD_STATUSES and new_status in _JOIN_NEW_STATUSES
+
+
+def chat_member_in_group(chat_member) -> bool:
+    """成员是否在群内（含 restricted 且 is_member 为真的情况）。"""
+    status = chat_member.status
+    if status in (
+        ChatMemberStatus.MEMBER,
+        ChatMemberStatus.ADMINISTRATOR,
+        ChatMemberStatus.OWNER,
+    ):
+        return True
+    if status == ChatMemberStatus.RESTRICTED:
+        return bool(getattr(chat_member, "is_member", False))
+    return False
+
+
+def is_join_chat_member_transition(old_member, new_member) -> bool:
+    """判断 ChatMember 更新是否为入群（含 restricted 仅 is_member 翻转）。"""
+    if not chat_member_in_group(old_member) and chat_member_in_group(new_member):
+        return True
+    return is_join_transition(old_member.status, new_member.status)
 
 
 def join_user_is_not_ordinary(user: User) -> bool:
@@ -303,12 +324,13 @@ class ClefHandler:
         if not isinstance(result, ChatMemberUpdated):
             return
 
-        old_status = result.old_chat_member.status
-        new_status = result.new_chat_member.status
-        if not is_join_transition(old_status, new_status):
+        old_member = result.old_chat_member
+        new_member = result.new_chat_member
+        new_status = new_member.status
+        if not is_join_chat_member_transition(old_member, new_member):
             return
 
-        user = result.new_chat_member.user
+        user = new_member.user
         chat = result.chat
         if not user or not chat:
             return
@@ -328,9 +350,7 @@ class ClefHandler:
             logger.debug(f"clef: 跳过管理员入群 user_id={user.id}")
             return
 
-        if self.db.has_clef_join_scored(chat.id, user.id):
-            logger.debug(f"clef: 入群已评过分 chat={chat.id} user={user.id}")
-            return
+        is_rejoin = self.db.has_clef_join_scored(chat.id, user.id)
 
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
@@ -341,6 +361,10 @@ class ClefHandler:
         score = await self.client.score_profile(state, questions=questions)
         if score is None:
             return
+
+        if is_rejoin:
+            self.db.refresh_clef_new_member_on_rejoin(chat.id, user.id)
+            logger.info(f"clef: 重新入群，刷新新成员评分窗口 chat={chat.id} user={user.id}")
 
         logger.info(
             f"[CLEF_JOIN] chat={chat.id} user={user.id} "

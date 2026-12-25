@@ -361,6 +361,28 @@ class DatabaseManager:
         record = self.get_clef_scored_user(chat_id, user_id)
         return bool(record and record.get("join_scored_at"))
 
+    def refresh_clef_new_member_on_rejoin(self, chat_id: int, user_id: int) -> bool:
+        """重新入群：清零消息评分会话，允许再次走完整的入群资料评分与新成员窗口。"""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    UPDATE clef_scored_users
+                    SET join_scored_at = NULL,
+                        join_profile_scored_at = NULL,
+                        message_scored_at = NULL,
+                        message_score_count = 0
+                    WHERE chat_id = ? AND user_id = ?
+                    """,
+                    (chat_id, user_id),
+                )
+                conn.commit()
+                return cursor.rowcount > 0
+        except Exception as e:
+            logger.error(f"刷新 clef 新成员入群窗口失败: {e}", exc_info=True)
+            return False
+
     def add_action_log(
         self,
         chat_id: int,
