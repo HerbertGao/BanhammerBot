@@ -256,6 +256,74 @@ class TestNewMemberWindowScoring:
         assert hit is False
         assert db.get_clef_message_score_count(CHAT, USER) == 1
 
+    async def test_rejoin_after_expired_window_refreshes_message_scoring(self, temp_db_path):
+        from database.models import DatabaseManager
+        from handlers.clef_handler import ClefHandler
+        from services.clef_client import ClefClient, ClefScore
+        from telegram import ChatMemberUpdated
+
+        db = DatabaseManager(db_path=temp_db_path)
+        _seed_new_member(temp_db_path, join_hours_ago=80, score_count=1, message_scored=True)
+
+        user = MagicMock()
+        user.id = USER
+        user.is_bot = False
+        user.first_name = "U"
+        user.last_name = None
+        user.username = "u"
+        chat = MagicMock()
+        chat.id = CHAT
+        chat.type = "supergroup"
+        chat.title = "G"
+        result = MagicMock(spec=ChatMemberUpdated)
+        result.old_chat_member.status = "left"
+        result.new_chat_member.status = "member"
+        result.new_chat_member.user = user
+        result.chat = chat
+        join_update = MagicMock()
+        join_update.chat_member = result
+        join_update.effective_message = None
+
+        client = ClefClient(account_id="a", api_token="t", enabled=True)
+        client.score_profile = AsyncMock(return_value=ClefScore(0.1, 0.5))
+        handler = ClefHandler(db=db, client=client)
+        join_context = MagicMock()
+        join_context.bot.id = 1
+        join_context.bot.get_chat = AsyncMock(side_effect=Exception("no bio"))
+        join_context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
+        join_context.bot.ban_chat_member = AsyncMock()
+
+        with (
+            patch("handlers.clef_handler.Config") as cfg,
+            patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
+        ):
+            configure_clef_config_mock(cfg)
+            cfg.CLEF_NEW_MEMBER_WINDOW_HOURS = 72
+            await handler.handle_chat_member(join_update, join_context)
+
+        assert db.is_within_clef_new_member_window(CHAT, USER, 72) is True
+        assert db.get_clef_message_score_count(CHAT, USER) == 0
+        assert not db.has_clef_message_scored(CHAT, USER)
+
+        client.score_profile.reset_mock()
+        client.score_profile.return_value = ClefScore(0.95, 2.0)
+        message = _message("重新入群后的推广贴纸")
+        context = _context()
+
+        with (
+            patch("handlers.clef_handler.Config") as cfg,
+            patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
+        ):
+            configure_clef_config_mock(cfg)
+            cfg.CLEF_NEW_MEMBER_WINDOW_HOURS = 72
+            cfg.CLEF_NEW_MEMBER_MAX_MESSAGES = 10
+            hit = await handler.check_first_message(message, context)
+
+        assert hit is True
+        client.score_profile.assert_awaited_once()
+        assert db.get_clef_message_score_count(CHAT, USER) == 1
+        context.bot.ban_chat_member.assert_awaited()
+
 
 class TestClefSchemaMigration:
     def test_join_profile_backfill_covers_join_ban_same_second(self, temp_db_path):

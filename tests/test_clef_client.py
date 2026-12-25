@@ -482,27 +482,37 @@ class TestClefJoin:
 
         client.score_profile.assert_not_awaited()
 
-    async def test_rejoin_after_join_scored_skips_without_ban(self, temp_db_path):
+    async def test_rejoin_after_join_scored_rescores_join_profile(self, temp_db_path):
         from database.models import DatabaseManager
         from handlers.clef_handler import ClefHandler
-        from services.clef_client import ClefClient
+        from services.clef_client import ClefClient, ClefScore
 
         db = DatabaseManager(db_path=temp_db_path)
         db.mark_clef_join_scored(-100555, 555)
+        db.mark_clef_message_scored(-100555, 555)
+        db.record_clef_message_score_success(-100555, 555)
         client = ClefClient(account_id="a", api_token="t", enabled=True)
-        client.score_profile = AsyncMock()
+        client.score_profile = AsyncMock(return_value=ClefScore(0.1, 0.5))
         handler = ClefHandler(db=db, client=client)
-        update, _chat = _join_update()
+        update, chat = _join_update()
         context = MagicMock()
+        context.bot.id = 1
+        context.bot.get_chat = AsyncMock(side_effect=Exception("no bio"))
         context.bot.ban_chat_member = AsyncMock()
         context.bot.get_chat_member = AsyncMock(return_value=MagicMock(status="member"))
 
-        with patch("handlers.clef_handler.Config") as cfg:
+        with (
+            patch("handlers.clef_handler.Config") as cfg,
+            patch("services.clef_client.Config.CLEF_AUTO_KICK_THRESHOLD", 0.85),
+        ):
             cfg.CLEF_ENABLED = True
             await handler.handle_chat_member(update, context)
 
-        client.score_profile.assert_not_awaited()
+        client.score_profile.assert_awaited_once()
         context.bot.ban_chat_member.assert_not_awaited()
+        assert db.has_clef_join_scored(chat.id, 555) is True
+        assert db.get_clef_message_score_count(chat.id, 555) == 0
+        assert not db.has_clef_message_scored(chat.id, 555)
 
     async def test_join_ban_marks_both_paths(self, temp_db_path):
         from database.models import DatabaseManager
