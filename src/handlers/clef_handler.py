@@ -744,6 +744,14 @@ class ClefHandler:
                 return user, chat, message_text_for_scoring(message, sticker_body), False
 
         if profile_fallback_applicable(message):
+            if self.db.has_clef_message_scored(chat.id, user.id):
+                self._log_message_skip(
+                    chat.id,
+                    user.id,
+                    "首条已评分，跳过资料回退",
+                    message=message,
+                )
+                return None
             if self._profile_fallback_dedup.recently_scored(chat.id, user.id):
                 self._log_message_skip(
                     chat.id,
@@ -835,7 +843,6 @@ class ClefHandler:
         placeholder: str,
     ) -> bool:
         """无正文贴纸/动图：用资料 + 占位消息评分；未命中不消耗首条评分资格。"""
-        self._profile_fallback_dedup.remember(chat.id, user.id)
         nickname = display_name(user)
         bio = await self._fetch_bio(user.id, context)
         topic = self._resolve_group_topic_for_scoring(chat)
@@ -858,6 +865,8 @@ class ClefHandler:
                 message=message,
             )
             return False
+
+        self._profile_fallback_dedup.remember(chat.id, user.id)
 
         logger.info(
             f"[CLEF_MSG_PROFILE] chat={chat.id} user={user.id} "

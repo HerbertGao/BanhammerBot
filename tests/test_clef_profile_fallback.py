@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from helpers import configure_clef_config_mock
 
 from handlers.clef_handler import (
     ProfileFallbackDedup,
@@ -238,6 +239,56 @@ class TestClefProfileFallbackScoring:
 
         state = client.score_profile.await_args[0][0]
         assert "简介：（空）" in state
+
+    async def test_new_member_with_message_scored_skips_profile_fallback(self, temp_db_path):
+        import sqlite3
+
+        db, client, handler = _handler(temp_db_path)
+        with sqlite3.connect(temp_db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO clef_scored_users (
+                    chat_id, user_id, join_scored_at, join_profile_scored_at,
+                    message_scored_at, message_score_count
+                )
+                VALUES (?, ?, datetime('now'), datetime('now'), datetime('now'), 1)
+                """,
+                (CHAT_ID, USER_ID),
+            )
+            conn.commit()
+        message = _message(sticker=_sticker(set_name=None))
+        context = _context()
+
+        with (
+            _clef_enabled() as cfg,
+            patch.object(handler, "_log_message_skip") as log_skip,
+        ):
+            configure_clef_config_mock(cfg)
+            await handler.check_first_message(message, context)
+
+        client.score_profile.assert_not_awaited()
+        log_skip.assert_any_call(
+            CHAT_ID,
+            USER_ID,
+            "首条已评分，跳过资料回退",
+            message=message,
+        )
+
+    async def test_clef_failure_allows_immediate_retry(self, temp_db_path):
+        from services.clef_client import ClefScore
+
+        db, client, handler = _handler(temp_db_path)
+        client.score_profile = AsyncMock(side_effect=[None, ClefScore(0.1, 0.0)])
+        message_a = _message(sticker=_sticker(set_name=None), message_id=10)
+        message_b = _message(sticker=_sticker(set_name=None), message_id=11)
+        context = _context()
+
+        with _clef_enabled():
+            await handler.check_first_message(message_a, context)
+            await handler.check_first_message(message_b, context)
+
+        assert client.score_profile.await_count == 2
+        assert db.has_clef_message_scored(CHAT_ID, USER_ID) is False
 
     async def test_clef_failure_does_not_mark_message_scored(self, temp_db_path):
         db, client, handler = _handler(temp_db_path, None)
