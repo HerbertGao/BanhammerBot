@@ -2,14 +2,17 @@
 
 首条消息包括文本/说明，以及能读到的 inline 按钮文案与转发来源名称。
 没有文字、只有贴纸且带 set_name 时，用贴纸包标题（可附带 set_name）当作正文，
-不识别贴纸画面。群内分享的联系人名片（message.contact）单独评分，不限是否已首条评分；
-未命中时不消耗首条评分资格。
+不识别贴纸画面。无正文且拿不到贴纸包标题时（无 set_name 或 getStickerSet 失败），
+或纯动图无文字时，对尚未完成首条评分的用户做一次资料回退评分（昵称、用户名、简介、群主题）；
+未命中广告不写入 message_scored_at。群内分享的联系人名片（message.contact）单独评分，
+不限是否已首条评分；未命中时不消耗首条评分资格。
 """
 
 from __future__ import annotations
 
 import re
-from typing import Optional
+import time
+from typing import Any, Optional
 
 from telegram import Chat, ChatMemberUpdated, Contact, InlineKeyboardMarkup, Message, Update, User
 from telegram.constants import ChatMemberStatus, MessageOriginType
@@ -67,18 +70,31 @@ def build_join_state(nickname: str, bio: str, *, group_topic: str | None = None)
     )
 
 
+def _username_line(username: str | None) -> str:
+    if not isinstance(username, str):
+        return "用户名：（空）\n"
+    cleaned = username.strip().lstrip("@")
+    if not cleaned:
+        return "用户名：（空）\n"
+    return f"用户名：@{cleaned}\n"
+
+
 def build_message_state(
     nickname: str,
     bio: str,
     message_text: str,
     *,
     group_topic: str | None = None,
+    username: str | None = None,
+    include_username: bool = False,
 ) -> str:
     """首条消息评分 state。"""
+    username_part = _username_line(username) if include_username else ""
     return (
         "Telegram 用户资料与消息：\n"
         f"{_group_topic_line(group_topic)}"
         f"昵称：{nickname or '（空）'}\n"
+        f"{username_part}"
         f"简介：{bio or '（空）'}\n"
         f"消息：{message_text or '（空）'}"
     )
@@ -192,6 +208,59 @@ def sticker_set_name(message: Message) -> str:
     if not isinstance(name, str):
         return ""
     return name.strip()
+
+
+def sticker_metadata_for_log(message: Message) -> Optional[dict[str, Any]]:
+    """贴纸轻量元信息，用于调试日志；不记录 file_id。"""
+    sticker = getattr(message, "sticker", None)
+    if sticker is None:
+        return None
+    sticker_type = getattr(sticker, "type", None)
+    set_name = getattr(sticker, "set_name", None)
+    return {
+        "set_name": set_name if isinstance(set_name, str) else (set_name or ""),
+        "file_unique_id": getattr(sticker, "file_unique_id", None) or "",
+        "emoji": getattr(sticker, "emoji", None) or "",
+        "type": sticker_type if isinstance(sticker_type, str) else str(sticker_type or ""),
+        "is_animated": bool(getattr(sticker, "is_animated", False)),
+        "is_video": bool(getattr(sticker, "is_video", False)),
+    }
+
+
+def profile_fallback_applicable(message: Message) -> bool:
+    """无正文时，纯贴纸或动图可走资料回退评分。"""
+    if plain_message_text(message):
+        return False
+    if getattr(message, "sticker", None) is not None:
+        return True
+    return getattr(message, "animation", None) is not None
+
+
+def profile_fallback_placeholder(message: Message) -> str:
+    if getattr(message, "animation", None) is not None:
+        return "（无文字动图）"
+    return "（无文字贴纸）"
+
+
+class ProfileFallbackDedup:
+    """同一群同一用户短时内不重复资料回退评分（进程内）。"""
+
+    def __init__(self, ttl_seconds: float = 600, clock=None):
+        self._ttl = ttl_seconds
+        self._clock = clock or time.monotonic
+        self._seen: dict[tuple[int, int], float] = {}
+
+    def recently_scored(self, chat_id: int, user_id: int) -> bool:
+        expires = self._seen.get((chat_id, user_id))
+        if expires is None:
+            return False
+        if self._clock() >= expires:
+            del self._seen[(chat_id, user_id)]
+            return False
+        return True
+
+    def remember(self, chat_id: int, user_id: int) -> None:
+        self._seen[(chat_id, user_id)] = self._clock() + self._ttl
 
 
 _VCARD_SCORING_MAX_LEN = 500
@@ -310,6 +379,7 @@ class ClefHandler:
         self.db = db if db is not None else DatabaseManager()
         self.client = client if client is not None else clef_client
         self.variant = VariantReview(db=self.db, client=self.client)
+        self._profile_fallback_dedup = ProfileFallbackDedup()
 
     @property
     def enabled(self) -> bool:
@@ -475,7 +545,7 @@ class ClefHandler:
         """检查群组首条消息。
 
         有文本或说明时用原文。没有文字但贴纸带 set_name 时，用贴纸包标题
-        （可附带 set_name）当作正文。无 set_name，或 getStickerSet 失败，则跳过。
+        （可附带 set_name）当作正文。否则对尚未首条评分的用户走资料回退评分。
         命中后删消息并本群封禁。频道自动转发、sender_chat 和 Telegram 服务身份没有
         可追责的个人，不评分、不封禁。
 
@@ -494,14 +564,18 @@ class ClefHandler:
         self,
         message: Message,
         context: ContextTypes.DEFAULT_TYPE,
-        prepared: tuple[User, Chat, str],
+        prepared: tuple[User, Chat, str, bool],
     ) -> bool:
         """走原来的首条单句评分，未封禁时才把文本记入变体窗口。"""
-        user, chat, _text = prepared
-        banned = await self._enforce_first_message_score(message, context, user, chat, _text)
+        user, chat, _text, profile_fallback = prepared
+        if profile_fallback:
+            banned = await self._enforce_profile_fallback_score(message, context, user, chat, _text)
+        else:
+            banned = await self._enforce_first_message_score(message, context, user, chat, _text)
         if banned:
             return True
-        await self._remember_cleared_text(message, user, chat)
+        if not profile_fallback:
+            await self._remember_cleared_text(message, user, chat)
         return False
 
     async def _remember_cleared_text(self, message: Message, user: User, chat: Chat) -> None:
@@ -520,8 +594,17 @@ class ClefHandler:
         chat_id: int | None,
         user_id: int | None,
         reason: str,
+        *,
+        message: Message | None = None,
     ) -> None:
-        logger.debug(f"clef: 跳过消息评分 chat_id={chat_id} user_id={user_id} reason={reason}")
+        extra = ""
+        if message is not None:
+            meta = sticker_metadata_for_log(message)
+            if meta is not None:
+                extra = f" sticker_meta={meta}"
+        logger.debug(
+            f"clef: 跳过消息评分 chat_id={chat_id} user_id={user_id} reason={reason}{extra}"
+        )
 
     def _message_scoring_skip_reason(self, chat_id: int, user_id: int) -> Optional[str]:
         """若本条不应再送 clef 消息评分，返回原因；否则 None。"""
@@ -625,34 +708,68 @@ class ClefHandler:
 
     async def _prepare_first_message(
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
-    ) -> Optional[tuple[User, Chat, str]]:
+    ) -> Optional[tuple[User, Chat, str, bool]]:
         """解析出要评分的正文。跳过时返回 None，且不标记已评分。"""
         chat_id = getattr(getattr(message, "chat", None), "id", None)
         sender = ordinary_user(message) if message is not None else None
         user_id = sender.id if sender is not None else None
 
-        subject = self._first_message_subject(message)
-        if subject is None:
-            reason = "clef 未启用" if not self.enabled else "无可评分正文或非普通用户"
-            self._log_message_skip(chat_id, user_id, reason)
+        if not self.enabled:
+            self._log_message_skip(chat_id, user_id, "clef 未启用", message=message)
             return None
-        user, chat, text = subject
+        if message is None or message.chat is None:
+            self._log_message_skip(chat_id, user_id, "消息无效", message=message)
+            return None
+        user = ordinary_user(message)
+        if user is None or user.is_bot:
+            self._log_message_skip(chat_id, user_id, "无可评分正文或非普通用户", message=message)
+            return None
+        chat = message.chat
 
         if await self._is_admin(chat.id, user.id, context):
-            self._log_message_skip(chat.id, user.id, "管理员消息")
+            self._log_message_skip(chat.id, user.id, "管理员消息", message=message)
             return None
         skip = self._message_scoring_skip_reason(chat.id, user.id)
         if skip:
-            self._log_message_skip(chat.id, user.id, skip)
+            self._log_message_skip(chat.id, user.id, skip, message=message)
             return None
-        if text:
-            return user, chat, message_text_for_scoring(message, text)
 
-        text = await self._sticker_message_text(message, context)
-        if not text:
-            self._log_message_skip(chat.id, user.id, "贴纸无可用包标题")
-            return None
-        return user, chat, message_text_for_scoring(message, text)
+        text = plain_message_text(message)
+        if text:
+            return user, chat, message_text_for_scoring(message, text), False
+
+        if sticker_set_name(message):
+            sticker_body = await self._sticker_message_text(message, context)
+            if sticker_body:
+                return user, chat, message_text_for_scoring(message, sticker_body), False
+
+        if profile_fallback_applicable(message):
+            if self.db.has_clef_message_scored(chat.id, user.id):
+                self._log_message_skip(
+                    chat.id,
+                    user.id,
+                    "首条已评分，跳过资料回退",
+                    message=message,
+                )
+                return None
+            if self._profile_fallback_dedup.recently_scored(chat.id, user.id):
+                self._log_message_skip(
+                    chat.id,
+                    user.id,
+                    "资料回退评分短时去重",
+                    message=message,
+                )
+                return None
+            placeholder = profile_fallback_placeholder(message)
+            return user, chat, placeholder, True
+
+        self._log_message_skip(
+            chat.id,
+            user.id,
+            "无可评分正文或非普通用户",
+            message=message,
+        )
+        return None
 
     async def _sticker_message_text(
         self, message: Message, context: ContextTypes.DEFAULT_TYPE
@@ -708,6 +825,72 @@ class ClefHandler:
             content=text[:200],
             reason=(
                 f"clef-flash 首条消息检测命中 "
+                f"(is_ad={score.is_ad:.3f}, risk={score.risk_score:.2f})"
+            ),
+            action_type="clef_message_ban",
+        )
+        if banned:
+            self.db.record_clef_message_score_success(chat.id, user.id)
+            self._mark_both_scored(chat.id, user.id)
+        return banned
+
+    async def _enforce_profile_fallback_score(
+        self,
+        message: Message,
+        context: ContextTypes.DEFAULT_TYPE,
+        user: User,
+        chat: Chat,
+        placeholder: str,
+    ) -> bool:
+        """无正文贴纸/动图：用资料 + 占位消息评分；未命中不消耗首条评分资格。"""
+        nickname = display_name(user)
+        bio = await self._fetch_bio(user.id, context)
+        topic = self._resolve_group_topic_for_scoring(chat)
+        state = build_message_state(
+            nickname,
+            bio,
+            placeholder,
+            group_topic=topic,
+            username=getattr(user, "username", None),
+            include_username=True,
+        )
+        questions = build_questions(use_group_topic=topic is not None)
+
+        score = await self.client.score_profile(state, questions=questions)
+        if score is None:
+            self._log_message_skip(
+                chat.id,
+                user.id,
+                "clef API 失败或超时(fail-open)",
+                message=message,
+            )
+            return False
+
+        self._profile_fallback_dedup.remember(chat.id, user.id)
+
+        logger.info(
+            f"[CLEF_MSG_PROFILE] chat={chat.id} user={user.id} "
+            f"is_ad={score.is_ad:.4f} risk={score.risk_score:.4f} "
+            f"placeholder={placeholder!r}"
+        )
+
+        if not score.should_auto_kick():
+            return False
+
+        try:
+            await message.delete()
+            logger.info(f"clef: 已删除资料回退命中消息 message_id={message.message_id}")
+        except Exception as e:
+            logger.error(f"clef: 删除消息失败: {e}", exc_info=True)
+
+        banned = await self._ban_user(
+            context=context,
+            chat=chat,
+            user=user,
+            score=score,
+            content=placeholder,
+            reason=(
+                f"clef-flash 资料回退检测命中 "
                 f"(is_ad={score.is_ad:.3f}, risk={score.risk_score:.2f})"
             ),
             action_type="clef_message_ban",

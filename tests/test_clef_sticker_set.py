@@ -239,15 +239,17 @@ class TestClefStickerFirstMessage:
         assert client.score_profile.await_count == 2
 
     @pytest.mark.parametrize("set_name", [_NO_STICKER, None, "", "   "])
-    async def test_without_set_name_skips(self, temp_db_path, set_name):
-        db, client, handler = _handler(temp_db_path)
+    async def test_without_set_name_uses_profile_fallback(self, temp_db_path, set_name):
+        from services.clef_client import ClefScore
+
+        db, client, handler = _handler(temp_db_path, ClefScore(0.2, 0.0))
         message, context = _group_message(set_name=set_name)
 
         with _clef_enabled():
             hit = await handler.check_first_message(message, context)
 
         assert hit is False
-        client.score_profile.assert_not_awaited()
+        client.score_profile.assert_awaited_once()
         context.bot.get_sticker_set.assert_not_awaited()
         context.bot.ban_chat_member.assert_not_awaited()
         message.delete.assert_not_awaited()
@@ -296,8 +298,10 @@ class TestClefStickerFirstMessage:
             questions=build_questions(use_group_topic=False),
         )
 
-    async def test_get_sticker_set_error_fail_open(self, temp_db_path):
-        db, client, handler = _handler(temp_db_path)
+    async def test_get_sticker_set_error_falls_back_to_profile(self, temp_db_path):
+        from services.clef_client import ClefScore
+
+        db, client, handler = _handler(temp_db_path, ClefScore(0.2, 0.0))
         message, context = _group_message()
         context.bot.get_sticker_set = AsyncMock(side_effect=RuntimeError("STICKERSET_INVALID"))
 
@@ -305,14 +309,16 @@ class TestClefStickerFirstMessage:
             hit = await handler.check_first_message(message, context)
 
         assert hit is False
-        client.score_profile.assert_not_awaited()
+        client.score_profile.assert_awaited_once()
         context.bot.ban_chat_member.assert_not_awaited()
         message.delete.assert_not_awaited()
         assert db.has_clef_message_scored(CHAT_ID, 555) is False
         assert db.has_clef_join_scored(CHAT_ID, 555) is False
 
-    async def test_blank_title_fail_open(self, temp_db_path):
-        db, client, handler = _handler(temp_db_path)
+    async def test_blank_title_falls_back_to_profile(self, temp_db_path):
+        from services.clef_client import ClefScore
+
+        db, client, handler = _handler(temp_db_path, ClefScore(0.2, 0.0))
         message, context = _group_message()
         context.bot.get_sticker_set = AsyncMock(return_value=SimpleNamespace(title="  "))
 
@@ -320,7 +326,7 @@ class TestClefStickerFirstMessage:
             hit = await handler.check_first_message(message, context)
 
         assert hit is False
-        client.score_profile.assert_not_awaited()
+        client.score_profile.assert_awaited_once()
         assert db.has_clef_message_scored(CHAT_ID, 555) is False
         context.bot.ban_chat_member.assert_not_awaited()
 
