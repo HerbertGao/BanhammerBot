@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from helpers import configure_clef_config_mock
@@ -130,7 +130,7 @@ class TestNewMemberWindowScoring:
 
         assert hit is False
         client.score_profile.assert_not_awaited()
-        skip_log.assert_any_call(CHAT, USER, "超出新成员评分窗口期(72h)")
+        skip_log.assert_any_call(CHAT, USER, "超出新成员评分窗口期(72h)", message=ANY)
 
     async def test_max_messages_skips_scoring(self, temp_db_path):
         from database.models import DatabaseManager
@@ -155,7 +155,7 @@ class TestNewMemberWindowScoring:
 
         assert hit is False
         client.score_profile.assert_not_awaited()
-        skip_log.assert_any_call(CHAT, USER, "已达新成员窗口内最大评分次数(10)")
+        skip_log.assert_any_call(CHAT, USER, "已达新成员窗口内最大评分次数(10)", message=ANY)
 
     async def test_legacy_member_only_first_message(self, temp_db_path):
         from database.models import DatabaseManager
@@ -178,7 +178,7 @@ class TestNewMemberWindowScoring:
 
         assert hit is False
         client.score_profile.assert_not_awaited()
-        skip_log.assert_any_call(CHAT, USER, "老成员或无入群评分记录，首条已评分")
+        skip_log.assert_any_call(CHAT, USER, "老成员或无入群评分记录，首条已评分", message=ANY)
 
     async def test_expired_window_still_scores_first_message(self, temp_db_path):
         from database.models import DatabaseManager
@@ -235,7 +235,7 @@ class TestNewMemberWindowScoring:
             await handler.check_first_message(_message("第二条"), _context())
 
         client.score_profile.assert_not_awaited()
-        skip_log.assert_any_call(CHAT, USER, "老成员或无入群评分记录，首条已评分")
+        skip_log.assert_any_call(CHAT, USER, "老成员或无入群评分记录，首条已评分", message=ANY)
 
     async def test_api_failure_does_not_consume_quota(self, temp_db_path):
         from database.models import DatabaseManager
